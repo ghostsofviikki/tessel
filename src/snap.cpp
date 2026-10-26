@@ -56,7 +56,7 @@ static bool BlockedByElevation(HWND w) {
     return elevated;
 }
 
-bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded) {
+bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkProcess) {
     if (!w || !IsWindowVisible(w) || IsIconic(w)) return false;
     if (GetAncestor(w, GA_ROOT) != w) return false;
     LONG style = GetWindowLongW(w, GWL_STYLE), ex = GetWindowLongW(w, GWL_EXSTYLE);
@@ -82,6 +82,7 @@ bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded) {
             return false;
     }
 
+    if (!checkProcess) return true;
     if (!excluded.empty()) {
         std::wstring name = Lower(ProcessName(w));
         for (auto& e : excluded)

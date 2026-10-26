@@ -2,6 +2,8 @@
 #include "app.h"
 #include "snap.h"
 #include <shellscalingapi.h>
+#include <mutex>
+#include <vector>
 
 namespace {
 
@@ -34,28 +36,45 @@ bool Moving() {
     return GetWindowRect(s_drag, &r) && r.right - r.left == s_startSize.cx && r.bottom - r.top == s_startSize.cy;
 }
 
+// The zones display has its own thread: painting a monitor-sized layered window takes several ms,
+// and the mouse hook (on the main thread) must never wait for it. The main thread only updates
+// this view and asks for a repaint, without waiting.
+struct View {
+    RECT work{};
+    std::vector<RECT> zones;
+    bool hasTarget = false;
+    RECT target{};
+    COLORREF color = 0;
+};
+std::mutex s_viewMu;
+View s_view;
+bool s_overlayOn;     // main thread's idea of whether the display is up
+HANDLE s_overlayReady;
+
 void Paint(HDC dc) {
+    View v;
+    {
+        std::lock_guard<std::mutex> lock(s_viewMu);
+        v = s_view;
+    }
     RECT client;
     GetClientRect(s_overlay, &client);
     Fill(dc, client, kKey);
-    if (s_mon >= g_mons.size()) return;
-    const MonCtx& m = g_mons[s_mon];
-    POINT o{ m.work.left, m.work.top };
+    POINT o{ v.work.left, v.work.top };
     // Other zones are outlines only (see-through inside), so the target is the one solid block.
-    COLORREF color = g_cfg.overlayColor, outline = Mix(color, RGB(0, 0, 0), 0.25), border = RGB(255, 255, 255);
-    for (auto& z : m.zones) {
-        RECT r = z.actual;
+    COLORREF outline = Mix(v.color, RGB(0, 0, 0), 0.25), border = RGB(255, 255, 255);
+    for (RECT r : v.zones) {
         OffsetRect(&r, -o.x, -o.y);
         Fill(dc, r, outline);
         InflateRect(&r, -4, -4);
         Fill(dc, r, kKey);
     }
-    if (s_combo >= 0 && s_combo < (int)m.grid.combos.size()) {
-        RECT r = m.grid.combos[s_combo].actual;
+    if (v.hasTarget) {
+        RECT r = v.target;
         OffsetRect(&r, -o.x, -o.y);
         Fill(dc, r, border);
         InflateRect(&r, -4, -4);
-        Fill(dc, r, color);
+        Fill(dc, r, v.color);
     }
 }
 
@@ -71,13 +90,30 @@ LRESULT CALLBACK OverlayProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, msg, wp, lp);
 }
 
+DWORD WINAPI OverlayThread(LPVOID) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = OverlayProc;
+    wc.hInstance = s_inst;
+    wc.lpszClassName = L"Tessel.DragZones";
+    RegisterClassW(&wc);
+    // Click-through, never activated: the drag keeps going underneath.
+    s_overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                                wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, s_inst, nullptr);
+    SetLayeredWindowAttributes(s_overlay, kKey, 150, LWA_COLORKEY | LWA_ALPHA);
+    SetEvent(s_overlayReady);
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+    return 0;
+}
+
 void Hide() {
-    if (s_overlay) ShowWindow(s_overlay, SW_HIDE);
+    if (s_overlayOn) ShowWindowAsync(s_overlay, SW_HIDE);
+    s_overlayOn = false;
     s_mon = SIZE_MAX;
     s_combo = -1;
 }
 
-// Picks the target under the cursor and moves/repaints the overlay when it changes.
+// Picks the target under the cursor and asks the display thread to show it when it changes.
 void Update(POINT p) {
     HMONITOR h = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
     size_t mi = SIZE_MAX;
@@ -86,16 +122,37 @@ void Update(POINT p) {
     if (mi == SIZE_MAX) { Hide(); return; }
     const MonCtx& m = g_mons[mi];
     int combo = ComboAtPoint(m.grid, p, m.spacing + SnapReach(m));
-    if (mi == s_mon && combo == s_combo && IsWindowVisible(s_overlay)) return;
-    bool moved = mi != s_mon;
+    if (mi == s_mon && combo == s_combo && s_overlayOn) return;
+    bool full = mi != s_mon || !s_overlayOn;
+    int old = s_combo;
     s_mon = mi;
     s_combo = combo;
-    if (moved || !IsWindowVisible(s_overlay))
+    {
+        std::lock_guard<std::mutex> lock(s_viewMu);
+        s_view.work = m.work;
+        s_view.color = g_cfg.overlayColor;
+        if (full) {
+            s_view.zones.clear();
+            for (auto& z : m.zones) s_view.zones.push_back(z.actual);
+        }
+        s_view.hasTarget = combo >= 0 && combo < (int)m.grid.combos.size();
+        if (s_view.hasTarget) s_view.target = m.grid.combos[combo].actual;
+    }
+    if (full) {
         SetWindowPos(s_overlay, HWND_TOPMOST, m.work.left, m.work.top, m.work.right - m.work.left, m.work.bottom - m.work.top,
-                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    InvalidateRect(s_overlay, nullptr, FALSE);
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS);
+        InvalidateRect(s_overlay, nullptr, FALSE);
+        s_overlayOn = true;
+        return;
+    }
+    // Only the old and the new target change, so only they are repainted.
+    for (int k : { old, combo }) {
+        if (k < 0 || k >= (int)m.grid.combos.size()) continue;
+        RECT r = m.grid.combos[k].actual;
+        OffsetRect(&r, -m.work.left, -m.work.top);
+        InvalidateRect(s_overlay, &r, FALSE);
+    }
 }
-
 LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && s_drag) {
         auto* m = (MSLLHOOKSTRUCT*)lp;
@@ -134,15 +191,9 @@ int SnapReach(const MonCtx& m) {
 void DragSnapInit(HINSTANCE inst, std::function<void(HWND, const MonCtx&, int)> onSnap) {
     s_inst = inst;
     s_onSnap = std::move(onSnap);
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = OverlayProc;
-    wc.hInstance = inst;
-    wc.lpszClassName = L"Tessel.DragZones";
-    RegisterClassW(&wc);
-    // Click-through, never activated: the drag keeps going underneath.
-    s_overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                                wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
-    SetLayeredWindowAttributes(s_overlay, kKey, 150, LWA_COLORKEY | LWA_ALPHA);
+    s_overlayReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CloseHandle(CreateThread(nullptr, 0, OverlayThread, nullptr, 0, nullptr));
+    WaitForSingleObject(s_overlayReady, 5000);
 }
 
 void DragSnapStart(HWND w) {

@@ -178,7 +178,8 @@ BOOL CALLBACK CollectProc(HWND w, LPARAM lp) {
     RECT v = VisualRect(w), on;
     if (!IntersectRect(&on, &v, &c->m->work)) return TRUE;
     c->out->shown.push_back(Shown{ w, v });
-    if (IsZoomed(w) || !IsSnappable(w, g_cfg.excluded) || MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) != c->m->h) return TRUE;
+    // Only the cheap checks here: the process ones run at a press, for the windows a drag resizes.
+    if (IsZoomed(w) || !IsSnappable(w, g_cfg.excluded, false) || MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) != c->m->h) return TRUE;
     Tracked t;
     if (Track(w, *c->m, t)) c->out->wins.push_back(t);
     return TRUE;
@@ -371,9 +372,10 @@ void Finish(bool cancel) {
     // One resize per window, one after another, here: then the layout save finds every window
     // already in its new zone and doesn't move it again. (Two resizes racing each other, from
     // the worker and from the save, left some apps drawing their content offset in the frame.)
+    // Excluded apps and windows Tessel can't move (elevated) are checked here, not in the mouse hook.
     if (changed)
         for (auto& p : Layout())
-            if (IsWindow(p.w)) PlaceWindow(p.w, p.r);
+            if (IsWindow(p.w) && IsSnappable(p.w, g_cfg.excluded)) PlaceWindow(p.w, p.r);
     size_t mon = s_drag.mon;
     GridInfo grid = s_grid;
     s_drag = Grab{};
