@@ -463,15 +463,6 @@ int GapDragTest(int phase, POINT p) {
     case 3: Finish(true); break;
     case 4: Hover(p); return s_hovering;
     case 5: return IsWindowVisible(s_bars[0]) || IsWindowVisible(s_bars[1]);
-    case 7: {  // TEMP diagnostic: snapshot at p
-        size_t mi;
-        GapHit hit;
-        const CustomLayout* layout = nullptr;
-        if (!QuickHit(p, mi, hit, layout)) return -1;
-        s_cache = HoverCache{};
-        const Snapshot& snap = WindowsFor(mi, hit);
-        GapHit vis = VisibleHit(g_mons[mi], layout->grid, snap, p, hit);
-        return (int)snap.wins.size() | (int)snap.shown.size() << 8 | (vis.col ? 1 : 0) << 16 | (vis.row ? 1 : 0) << 17 | (hit.col ? 1 : 0) << 18;
-    }    }
+    }
     return s_active;
 }
