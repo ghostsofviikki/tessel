@@ -7,6 +7,9 @@
 // process and are slow when done for every window on screen.
 bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkProcess = true);
 RECT VisualRect(HWND w);  // window rect without the invisible DWM resize border
+// At the start of a move/size loop: is the pointer on the window's edge (a resize) rather than
+// inside it, e.g. on the title bar (a move)?
+bool PointerOnEdge(HWND w);
 void PlaceWindow(HWND w, const RECT& target);
 bool IsSelfElevated();
 std::wstring ProcessName(HWND w);  // e.g. notepad.exe

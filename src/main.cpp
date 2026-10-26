@@ -661,8 +661,10 @@ static void HandleNewWindow(HWND w) {
 static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LONG child, DWORD, DWORD) {
     if (!w || obj != OBJID_WINDOW || child != CHILDID_SELF || GetAncestor(w, GA_ROOT) != w) return;
     if (ev == EVENT_SYSTEM_MOVESIZESTART) {
-        if (g_cfg.enabled) DragSnapStart(w);
-        GapResizeStart(w);  // in case this turns out to be an edge resize of a snapped window
+        // Only the one that applies, so a resize doesn't carry the drag-snap mouse hook around
+        // (and a move doesn't carry the resize tracking).
+        if (PointerOnEdge(w)) GapResizeStart(w);
+        else if (g_cfg.enabled) DragSnapStart(w);
         return;
     }
     if (ev == EVENT_SYSTEM_MOVESIZEEND) {

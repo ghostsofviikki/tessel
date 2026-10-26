@@ -97,6 +97,15 @@ RECT VisualRect(HWND w) {
     return r;
 }
 
+bool PointerOnEdge(HWND w) {
+    POINT p;
+    GetCursorPos(&p);
+    RECT v = VisualRect(w);
+    if (!PtInRect(&v, p)) return true;  // in the invisible resize border outside the frame
+    int d = MulDiv(6, (int)GetDpiForWindow(w), 96);  // resize grip just inside the frame
+    return p.x < v.left + d || p.x >= v.right - d || p.y < v.top + d || p.y >= v.bottom - d;
+}
+
 void PlaceWindow(HWND w, const RECT& target) {
     if (IsZoomed(w) || IsIconic(w)) ShowWindow(w, SW_RESTORE);
     HMONITOR before = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);

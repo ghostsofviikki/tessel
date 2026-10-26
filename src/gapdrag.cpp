@@ -416,7 +416,8 @@ struct EdgeResize {
     int combo = -1;  // its combination in the monitor's grid
     RECT start{};
     std::vector<Tracked> wins;
-    HWINEVENTHOOK loc = nullptr;
+    int shownTarget = -2;    // what the preview shows now, so unchanged polls do nothing
+    bool shownLine = false;
 };
 EdgeResize s_er;
 
@@ -462,18 +463,29 @@ bool Resizing(RECT now) {
     return (now.right - now.left) != (s_er.start.right - s_er.start.left) || (now.bottom - now.top) != (s_er.start.bottom - s_er.start.top);
 }
 
-void CALLBACK LocationProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG child, DWORD, DWORD) {
-    if (!s_er.active || w != s_er.w || obj != OBJID_WINDOW || child != CHILDID_SELF) return;
-    RECT now = VisualRect(w);
-    if (!Resizing(now)) return;  // a move: drag snapping's business
-    if (!LineMode()) {
+// Follows the resize ~60 times a second. (Listening to the app's location-change events instead
+// floods this thread, which also runs the mouse hooks, with one callback per moved child control.)
+constexpr UINT_PTR TIMER_RESIZE = 1;
+constexpr UINT kResizePollMs = 15;
+
+void PollResize() {
+    if (!s_er.active || !IsWindow(s_er.w)) return;
+    RECT now = VisualRect(s_er.w);
+    if (!Resizing(now)) return;
+    bool line = LineMode();
+    if (!line) {
         int k = SnapTarget(now);
+        if (k == s_er.shownTarget && !s_er.shownLine) return;  // nothing new to show
+        s_er.shownTarget = k;
+        s_er.shownLine = false;
         Frame f;
         if (k >= 0) f.outlines.push_back(g_mons[s_er.mon].grid.combos[k].actual);  // where it will snap to
         f.edge = std::max(3, g_mons[s_er.mon].spacing / 3);
         ShowBars(s_er.mon, s_er.grid, GapHit{}, kDragAlpha, std::move(f));
         return;
     }
+    s_er.shownLine = true;
+    s_er.shownTarget = -2;
     GapHit moved;
     GridInfo g = ResizedGrid(now, moved);
     if (!moved.col && !moved.row) { HideBars(); return; }
@@ -481,7 +493,7 @@ void CALLBACK LocationProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG child, D
 }
 
 void StopEdgeResize() {
-    if (s_er.loc) UnhookWinEvent(s_er.loc);
+    KillTimer(s_msg, TIMER_RESIZE);
     s_er = EdgeResize{};
 }
 
@@ -527,6 +539,9 @@ LRESULT CALLBACK MsgProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GAP_END:
         if (!wp) Move(s_last);
         Finish(wp != 0);
+        return 0;
+    case WM_TIMER:
+        if (wp == TIMER_RESIZE) PollResize();
         return 0;
     }
     return DefWindowProcW(w, msg, wp, lp);
@@ -581,10 +596,7 @@ void GapResizeStart(HWND w) {
     bool listed = false;
     for (auto& t : s_er.wins) listed |= t.w == w;
     if (!listed) s_er.wins.push_back(self);
-    // Follow the resize as it happens, for the outlines. Only this app's windows, only until release.
-    DWORD pid = 0;
-    GetWindowThreadProcessId(w, &pid);
-    s_er.loc = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, LocationProc, pid, 0, WINEVENT_OUTOFCONTEXT);
+    SetTimer(s_msg, TIMER_RESIZE, kResizePollMs, nullptr);  // follow the resize until release
 }
 
 void GapResizeEnd(HWND w) {
