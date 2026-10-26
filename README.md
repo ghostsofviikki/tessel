@@ -69,7 +69,7 @@ When windows are snapped side by side, press in the empty gap between them and d
 - **Horizontal gap:** up or down.
 - **Where four zones meet:** any direction, moving both lines at once.
 
-When the pointer is over a gap you can drag, a faint bar in your zone color appears there; it turns solid while you drag and disappears when you let go. The windows on both sides resize live, and the line moves with the pointer from wherever you grabbed it. Letting go saves the new position into the layout, the same as moving a divider in the editor, so Win+Arrow, new windows and the editor all use the new sizes. Esc or a right-click during the drag puts everything back.
+When the pointer is over a gap you can drag, a faint bar in your zone color appears there; it turns solid while you drag. During the drag, outlines in your zone color show where every affected window will go, and they follow the pointer from wherever you grabbed the line. The windows themselves resize once, when you let go. Resizing them live made the pointer stutter and showed half-drawn windows, because every app redraws at its own speed. Letting go resizes the windows and saves the new position into the layout, the same as moving a divider in the editor, so Win+Arrow, new windows and the editor all use the new sizes. Esc or a right-click during the drag puts everything back.
 
 Rules:
 - **Gap only:** a click that lands on a window is never taken. That includes a floating or maximized window in front of the tiles. A window behind the tiles that shows through the gap doesn't block it.
