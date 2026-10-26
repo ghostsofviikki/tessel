@@ -62,6 +62,22 @@ What you point at decides the target:
 
 **Zone snapping** (Settings → Mouse) extends that two- and four-zone area the given number of pixels into the zones, so you don't have to hit the thin gap exactly. Default: 20 px at 100% scaling, so it feels the same on every monitor. With it off, only the gap itself counts. The ini keys are `drag_snap`, `snap_area` and `snap_area_px`.
 
+## Resizing windows by dragging the gap
+
+When windows are snapped side by side, press in the empty gap between them and drag:
+- **Vertical gap:** left or right.
+- **Horizontal gap:** up or down.
+- **Where four zones meet:** any direction, moving both lines at once.
+
+The windows on both sides resize live, and a highlight shows the line being moved. Letting go saves the new position into the layout, the same as moving a divider in the editor, so Win+Arrow, new windows and the editor all use the new sizes. Esc or a right-click during the drag puts everything back.
+
+Rules:
+- **Gap only:** a click that lands on a window is never taken. That includes a floating or maximized window in front of the tiles. A window behind the tiles that shows through the gap doesn't block it.
+- **When it works:** grid layouts with a gap larger than 0, on a monitor where at least one window is snapped.
+- **Limits:** every row and column stays at least 5% wide. Apps with a minimum size stop shrinking at that size.
+
+Turn it off in Settings → Mouse, or with `gap_drag=0`.
+
 ## New windows
 
 When a window opens, Tessel moves it into the grid about a quarter of a second later, after the app has placed it:

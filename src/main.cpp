@@ -2,6 +2,7 @@
 #include "app.h"
 #include "dragsnap.h"
 #include "editor.h"
+#include "gapdrag.h"
 #include "icon.h"
 #include "layout.h"
 #include "preview.h"
@@ -23,6 +24,7 @@ static constexpr UINT WM_APP_TRAY = WM_APP + 2;
 static constexpr UINT WM_APP_FSCHANGE = WM_APP + 3;
 static constexpr UINT WM_APP_SNAP_WINDOW = WM_APP + 4;  // test entry: wParam = dir | jump << 8, lParam = HWND
 static constexpr UINT WM_APP_DRAG_TEST = WM_APP + 5;    // test entry: wParam = x | y << 16 | keepOpen << 31, lParam = HWND
+static constexpr UINT WM_APP_GAP_TEST = WM_APP + 6;     // test entry: wParam = x | y << 16, lParam = phase; returns 1 if active
 static constexpr UINT_PTR TIMER_RELOAD = 1, TIMER_OVERLAY = 2;
 enum { ID_SETTINGS = 100, ID_EXIT };
 static constexpr int HOTKEY_EDITOR = 1;
@@ -66,6 +68,8 @@ static const char* kDefaultIni =
     "; Zone snapping: the area that snaps to two zones (gap) or four (corner) reaches this many px into the zones\r\n"
     "snap_area=1\r\n"
     "snap_area_px=20\r\n"
+    "; Drag the empty gap between snapped windows to resize them (moves that divider of the layout)\r\n"
+    "gap_drag=1\r\n"
     "; Briefly highlight the target rectangle\r\n"
     "overlay=1\r\n"
     "overlay_ms=200\r\n"
@@ -132,6 +136,7 @@ static void LoadConfig() {
     c.rememberZones = GetPrivateProfileIntW(L"tessel", L"remember_app_zones", 1, g_iniPath.c_str()) != 0;
     c.dragSnap = GetPrivateProfileIntW(L"tessel", L"drag_snap", 1, g_iniPath.c_str()) != 0;
     c.snapArea = GetPrivateProfileIntW(L"tessel", L"snap_area", 1, g_iniPath.c_str()) != 0;
+    c.gapDrag = GetPrivateProfileIntW(L"tessel", L"gap_drag", 1, g_iniPath.c_str()) != 0;
     c.snapAreaPx = std::clamp((int)GetPrivateProfileIntW(L"tessel", L"snap_area_px", 20, g_iniPath.c_str()), 0, 200);
     g_cfg = c;
 }
@@ -312,6 +317,16 @@ void ApplyLayoutFor(size_t mi, size_t li) {
     Reload();
 }
 
+void SaveLayoutGrid(size_t mi, const GridInfo& g) {
+    if (mi >= g_mons.size()) return;
+    const CustomLayout* cur = AppliedCustom(g_mons[mi]);
+    if (!cur || !cur->isGrid) return;
+    std::string uuid = cur->uuid, err;
+    if (!SaveGridLayout(g_cfg.layoutsDir, g_mons[mi], g_vd, uuid, cur->name, g, g_mons[mi].spacing, err))
+        MessageBoxW(nullptr, (L"Could not save the layout: " + Widen(err)).c_str(), L"Tessel", MB_ICONERROR);
+    Reload();
+}
+
 // Applies a ready-made layout: reuses an unchanged copy made earlier, otherwise saves a new custom layout.
 void ApplyTemplateFor(size_t mi, size_t ti) {
     const auto& templates = LayoutTemplates();
@@ -470,7 +485,7 @@ static void MarkSnapped(HWND w, const MonCtx& m, const Combo& c) {
 
 // Which combination the window is in now. Geometry wins over the stored hint,
 // so a window moved by mouse is picked up correctly.
-static int CurrentCombo(HWND w, const MonCtx& m) {
+int CurrentCombo(HWND w, const MonCtx& m) {
     RECT vis = VisualRect(w);
     double bestIoU = 0;
     int best = MatchCombo(m.grid, vis, &bestIoU);
@@ -655,6 +670,10 @@ static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LON
 static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && g_cfg.enabled && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
         auto* k = (KBDLLHOOKSTRUCT*)lp;
+        if (k->vkCode == VK_ESCAPE && GapDragActive()) {
+            PostMessageW(g_hwnd, WM_APP_GAP_TEST, 0, 3);  // cancel the gap drag; the key goes nowhere else
+            return 1;
+        }
         auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
         int dir = -1;
         switch (k->vkCode) {
@@ -763,6 +782,8 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_DRAG_TEST:
         DragSnapTest((HWND)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) }, (wp >> 31) & 1);
         return 0;
+    case WM_APP_GAP_TEST:
+        return GapDragTest((int)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) }) ? 1 : 0;
     case WM_APP_FSCHANGE:
     case WM_DISPLAYCHANGE:
         SetTimer(w, TIMER_RELOAD, 400, nullptr);  // debounce bursts of writes
@@ -874,6 +895,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, WinEventProc, 0, 0, flags);
     SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, WinEventProc, 0, 0, flags);
     SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, nullptr, WinEventProc, 0, 0, flags);
+    GapDragInit(inst);
     DragSnapInit(inst, [](HWND w, const MonCtx& m, int combo) {
         const Combo& c = m.grid.combos[combo];
         PlaceWindow(w, c.actual);
@@ -886,6 +908,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         DispatchMessageW(&m);
     }
     UnhookWindowsHookEx(g_hook);
+    GapDragShutdown();
     if (mutex) CloseHandle(mutex);
     return 0;
 }

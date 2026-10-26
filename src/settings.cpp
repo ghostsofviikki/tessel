@@ -21,7 +21,7 @@ enum Id {
     ID_CUSTOM = 200,       // + custom layout index
     ID_TEMPLATE = 500,     // + template index
     ID_EDIT = 700, ID_NEW, ID_SHOW, ID_COLOR,
-    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC,
+    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC,
     ID_SEG_EDGE = 800,     // + option (groups of 10)
     ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830,
     ID_LINK_INI = 900, ID_LINK_FOLDER,
@@ -192,14 +192,15 @@ std::vector<Widget> Build() {
     y += 10;
     section(L"Mouse");
     toggle(L"Drag + right-click snaps to zones", ID_T_DRAG, g_cfg.dragSnap);
+    toggle(L"Drag the gap between windows to resize", ID_T_GAP, g_cfg.gapDrag);
     // Zone snapping: how far the two/four-zone area reaches into the zones, plus its on/off switch.
     label(L"Zone snapping", 384 - 172);
     add(R(x + 384 - 168, y + 4, 28, 28), ID_AREA_DEC, W_BUTTON, L"−", g_cfg.snapArea);
     add(R(x + 384 - 138, y + 4, 60, 28), ID_NONE, W_VALUE, std::to_wstring(g_cfg.snapAreaPx) + L" px", g_cfg.snapArea);
     add(R(x + 384 - 76, y + 4, 28, 28), ID_AREA_INC, W_BUTTON, L"+", g_cfg.snapArea);
     add(R(x + 384 - 44, y + 8, 44, 20), ID_T_AREA, W_TOGGLE, L"", g_cfg.snapArea);
-    add(R(x, 716, 140, 22), ID_LINK_INI, W_LINK, L"Open settings file");
-    add(R(x + 150, 716, 160, 22), ID_LINK_FOLDER, W_LINK, L"Open layout folder");
+    add(R(x, 718, 140, 22), ID_LINK_INI, W_LINK, L"Open settings file");
+    add(R(x + 150, 718, 160, 22), ID_LINK_FOLDER, W_LINK, L"Open layout folder");
     return w;
 }
 
@@ -392,6 +393,7 @@ void Click(int id) {
     else if (id == ID_T_ALTJUMP) SetSetting(L"alt_jump", g_cfg.altJump ? L"0" : L"1");
     else if (id == ID_T_NEWWIN) SetSetting(L"snap_new_windows", g_cfg.snapNew ? L"0" : L"1");
     else if (id == ID_T_DRAG) SetSetting(L"drag_snap", g_cfg.dragSnap ? L"0" : L"1");
+    else if (id == ID_T_GAP) SetSetting(L"gap_drag", g_cfg.gapDrag ? L"0" : L"1");
     else if (id == ID_T_AREA) SetSetting(L"snap_area", g_cfg.snapArea ? L"0" : L"1");
     else if (id == ID_AREA_DEC || id == ID_AREA_INC)
         SetSetting(L"snap_area_px", std::to_wstring(std::clamp(g_cfg.snapAreaPx + (id == ID_AREA_INC ? 5 : -5), 0, 100)));

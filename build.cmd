@@ -21,7 +21,7 @@ cl /nologo /utf-8 /std:c++20 /EHsc /O1 /DUNICODE /D_UNICODE /Fo"%OBJ%\\" "%ROOT%
 > "%OBJ%\tessel.rc" echo 1 ICON "tessel.ico"
 rc /nologo /fo "%OBJ%\tessel.res" "%OBJ%\tessel.rc" || exit /b 1
 
-set SRC=main combos layout snap store editor icon preview settings dragsnap
+set SRC=main combos layout snap store editor icon preview settings dragsnap gapdrag
 set FILES=
 for %%f in (%SRC%) do call set FILES=%%FILES%% "%ROOT%src\%%f.cpp"
 cl %CFLAGS% %FILES% "%OBJ%\tessel.res" /Fe"%ROOT%bin\tessel.exe" /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF %LIBS% || exit /b 1

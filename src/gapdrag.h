@@ -1,0 +1,14 @@
+// Gap dragging: press in the empty gap between snapped windows and drag to move that divider
+// of the layout. The windows on both sides resize live; letting go saves the layout.
+#pragma once
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+void GapDragInit(HINSTANCE inst);
+void GapDragShutdown();
+bool GapDragActive();
+void GapDragCancel();  // Esc: puts the windows and the layout back
+// Test entry without real mouse input. phase 0 = press at p, 1 = move to p, 2 = release, 3 = cancel.
+// Returns whether a gap drag is (or was, for phase 0) under way.
+bool GapDragTest(int phase, POINT p);

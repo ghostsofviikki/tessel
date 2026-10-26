@@ -24,6 +24,7 @@ struct Config {
     bool dragSnap = true;       // drag + right button shows zones, drop snaps
     bool snapArea = true;       // zone snapping: the two/four-zone area reaches into the zones...
     int snapAreaPx = 20;        // ...by this many pixels (at 100% scaling)
+    bool gapDrag = true;        // drag the gap between snapped windows to resize them
 };
 
 extern HINSTANCE g_inst;
@@ -45,3 +46,7 @@ void SetAutostart(bool on);
 size_t MonitorUnderCursor();
 const CustomLayout* AppliedCustom(const MonCtx& m);
 std::wstring Widen(const std::string& s);
+// The combination a window sits in on this monitor's layout, or -1.
+int CurrentCombo(HWND w, const MonCtx& m);
+// Saves a changed grid for the monitor's current custom layout and reloads.
+void SaveLayoutGrid(size_t mon, const GridInfo& g);

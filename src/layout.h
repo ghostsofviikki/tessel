@@ -60,6 +60,15 @@ GridInfo EvenGrid(int rows, int cols);  // equal splits, zones numbered row by r
 // Zones of a custom layout (grid or canvas) inside area, e.g. for thumbnails.
 std::vector<Zone> LayoutZones(const CustomLayout& l, RECT area, int spacing);
 
+// Gap dragging: the dividers of a grid layout that a point in a gap sits on.
+struct GapHit { int col = 0, row = 0; };  // column / row boundary index (1..n-1), 0 = none
+// Only the gap itself counts (between the two zones' rects), never a zone.
+GapHit HitGap(const GridInfo& g, RECT work, int spacing, POINT p);
+// Moves the hit dividers to p, keeping every row and column at least minPct (of 10000).
+void MoveDivider(GridInfo& g, GapHit hit, RECT work, POINT p, int minPct = 500);
+// The gap strip of one divider, for drawing it while dragging.
+RECT DividerRect(const GridInfo& g, RECT work, int spacing, bool column, int index);
+
 // Ready-made grid layouts offered in the settings gallery.
 struct LayoutTemplate { std::string name; GridInfo grid; };
 const std::vector<LayoutTemplate>& LayoutTemplates();

@@ -172,6 +172,66 @@ std::vector<Zone> GridZones(const GridInfo& gi, RECT work, int spacing) {
     return zones;
 }
 
+static std::vector<int> Edges(const std::vector<int>& pct, int origin, int length) {
+    std::vector<int> e{ origin };
+    long long cum = 0;
+    for (int p : pct) {
+        cum += p;
+        e.push_back(origin + (int)(cum * length / 10000));
+    }
+    return e;
+}
+
+GapHit HitGap(const GridInfo& g, RECT work, int spacing, POINT p) {
+    GapHit hit;
+    if (spacing <= 0 || !PtInRect(&work, p)) return hit;
+    std::vector<int> xs = Edges(g.colPct, work.left, work.right - work.left);
+    std::vector<int> ys = Edges(g.rowPct, work.top, work.bottom - work.top);
+    auto cell = [](const std::vector<int>& e, int v) {
+        if (v < e.front()) return 0;
+        for (int i = 0; i + 1 < (int)e.size(); ++i)
+            if (v >= e[i] && v < e[i + 1]) return i;
+        return (int)e.size() - 2;
+    };
+    // GridZones insets both sides of an inner edge by spacing / 2, so the gap is [edge - s/2, edge + s/2).
+    auto inGap = [&](int v, int edge) { return v >= edge - spacing / 2 && v < edge + spacing / 2; };
+    int r = cell(ys, p.y), c = cell(xs, p.x);
+    for (int i = 1; i < g.cols; ++i)
+        if (inGap(p.x, xs[i])) {
+            // Near a row divider the point can sit in either row; a merged cell has no gap at all.
+            for (int rr : { r, cell(ys, p.y - spacing), cell(ys, p.y + spacing) })
+                if (g.cellMap[rr][i - 1] != g.cellMap[rr][i]) hit.col = i;
+        }
+    for (int j = 1; j < g.rows; ++j)
+        if (inGap(p.y, ys[j])) {
+            for (int cc : { c, cell(xs, p.x - spacing), cell(xs, p.x + spacing) })
+                if (g.cellMap[j - 1][cc] != g.cellMap[j][cc]) hit.row = j;
+        }
+    return hit;
+}
+
+void MoveDivider(GridInfo& g, GapHit hit, RECT work, POINT p, int minPct) {
+    auto move = [&](std::vector<int>& pct, int idx, int pos, int origin, int length) {
+        std::vector<int> c{ 0 };
+        for (int v : pct) c.push_back(c.back() + v);
+        int u = (int)((long long)(pos - origin) * 10000 / std::max(1, length));
+        u = std::clamp(u, c[idx - 1] + minPct, c[idx + 1] - minPct);
+        pct[idx - 1] = u - c[idx - 1];
+        pct[idx] = c[idx + 1] - u;
+    };
+    if (hit.col > 0 && hit.col < g.cols) move(g.colPct, hit.col, p.x, work.left, work.right - work.left);
+    if (hit.row > 0 && hit.row < g.rows) move(g.rowPct, hit.row, p.y, work.top, work.bottom - work.top);
+}
+
+RECT DividerRect(const GridInfo& g, RECT work, int spacing, bool column, int index) {
+    if (column) {
+        int x = Edges(g.colPct, work.left, work.right - work.left)[index];
+        return RECT{ x - spacing / 2, work.top + spacing, x + spacing / 2, work.bottom - spacing };
+    }
+    int y = Edges(g.rowPct, work.top, work.bottom - work.top)[index];
+    return RECT{ work.left + spacing, y - spacing / 2, work.right - spacing, y + spacing / 2 };
+}
+
 static std::vector<Zone> CanvasZones(const CanvasInfo& ci, RECT work) {
     std::vector<Zone> zones;
     double sx = (double)(work.right - work.left) / ci.refW, sy = (double)(work.bottom - work.top) / ci.refH;

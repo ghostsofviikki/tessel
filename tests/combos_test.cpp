@@ -125,6 +125,34 @@ int main() {
         CHECK(ComboAtPoint(singles, POINT{ 1681, 400 }, 41) >= 0);
     }
 
+    // Gap dragging: 2x2 at 50/50, gap 15 -> zone 0 ends at x 1433, zone 1 starts at 1447.
+    {
+        RECT work{ 0, 0, 2880, 1704 };
+        GridInfo g = EvenGrid(2, 2);
+        auto zones = GridZones(g, work, 15);
+        CHECK(zones[0].actual.right == 1433 && zones[1].actual.left == 1447);
+        auto hit = [&](const GridInfo& gi, int x, int y) { GapHit h = HitGap(gi, work, 15, POINT{ x, y }); return std::to_string(h.col) + "," + std::to_string(h.row); };
+        CHECK(hit(g, 1440, 400) == "1,0");   // vertical gap
+        CHECK(hit(g, 1433, 400) == "1,0");   // first gap pixel
+        CHECK(hit(g, 1432, 400) == "0,0");   // last pixel of zone 0: belongs to the window
+        CHECK(hit(g, 1447, 400) == "0,0");   // first pixel of zone 1
+        CHECK(hit(g, 600, 852) == "0,1");    // horizontal gap
+        CHECK(hit(g, 1440, 852) == "1,1");   // where four zones meet: both dividers
+        CHECK(hit(g, 600, 400) == "0,0");    // inside a zone
+        CHECK(HitGap(g, work, 0, POINT{ 1440, 400 }).col == 0);  // no gap, nothing to grab
+        // Merged top row: the vertical divider only exists in the bottom row.
+        GridInfo merged = Grid(2, 2, { 5000, 5000 }, { 5000, 5000 }, { { 0, 0 }, { 1, 2 } });
+        CHECK(hit(merged, 1440, 300) == "0,0");
+        CHECK(hit(merged, 1440, 1300) == "1,0");
+        // Moving: column divider to x=1000, clamped at 5% from the edges.
+        GridInfo moved = g;
+        MoveDivider(moved, GapHit{ 1, 0 }, work, POINT{ 1000, 0 });
+        CHECK(moved.colPct[0] == 3472 && moved.colPct[1] == 6528 && moved.rowPct[0] == 5000);
+        MoveDivider(moved, GapHit{ 1, 1 }, work, POINT{ 10, 1700 });
+        CHECK(moved.colPct[0] == 500 && moved.rowPct[0] == 9500);
+        CHECK(DividerRect(g, work, 15, true, 1).left == 1433 && DividerRect(g, work, 15, true, 1).right == 1447);
+    }
+
     // Mapping windows from an old layout to a new one.
     {
         RECT work{ 0, 0, 2880, 1704 };
