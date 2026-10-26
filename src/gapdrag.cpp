@@ -2,6 +2,8 @@
 #include "app.h"
 #include "editor.h"
 #include "snap.h"
+#include <dwmapi.h>
+#include <climits>
 #include <mutex>
 
 namespace {
@@ -142,16 +144,17 @@ GridInfo s_grid;    // s_drag.grid with the divider moved
 POINT s_offset;     // press point minus divider position, so the line doesn't jump to the pointer
 POINT s_last;
 bool s_hovering;    // faint bar shown over a grabbable gap
-Grab s_hoverGrab;   // the full check done when the bar appeared; reused by a press
+GapHit s_shown;     // which dividers it shows
+// The snapped windows of the monitor under the pointer, collected when the pointer reaches a divider
+// and reused on every move along it and by a press, so neither runs EnumWindows each time.
+// What is visible where: the visible top-level windows front to back, with their visible frames.
+struct Shown { HWND w; RECT r; };
+struct Snapshot { std::vector<Tracked> wins; std::vector<Shown> shown; };
+struct HoverCache { bool valid = false; size_t mon = SIZE_MAX; GapHit hit; ULONGLONG at = 0; Snapshot snap; };
+HoverCache s_cache;
+constexpr ULONGLONG kCacheMs = 1000;  // pick up windows snapped or moved while the pointer rests on a divider
 
-bool IsDesktop(HWND w) {
-    wchar_t cls[32];
-    GetClassNameW(w, cls, 32);
-    return wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0;
-}
-
-// EnumWindows goes front to back, so the order tells which windows are on top.
-struct EnumCtx { const MonCtx* m; std::vector<Tracked>* out; HWND under; int order = 0, underOrder = -1, firstTracked = -1; };
+struct EnumCtx { const MonCtx* m; Snapshot* out; };
 
 bool Track(HWND w, const MonCtx& m, Tracked& t) {
     int k = CurrentCombo(w, m);
@@ -162,16 +165,30 @@ bool Track(HWND w, const MonCtx& m, Tracked& t) {
     return true;
 }
 
+// EnumWindows goes front to back, so "shown" comes out in z-order.
 BOOL CALLBACK CollectProc(HWND w, LPARAM lp) {
     auto* c = (EnumCtx*)lp;
-    int order = c->order++;
-    if (w == c->under) c->underOrder = order;
+    if (!IsWindowVisible(w) || IsIconic(w)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    BOOL cloaked = FALSE;
+    DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+    // Tessel's own bars and outlines, and click-through overlays, don't hide anything you can click.
+    if (cloaked || pid == GetCurrentProcessId() || (GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TRANSPARENT)) return TRUE;
+    RECT v = VisualRect(w), on;
+    if (!IntersectRect(&on, &v, &c->m->work)) return TRUE;
+    c->out->shown.push_back(Shown{ w, v });
     if (IsZoomed(w) || !IsSnappable(w, g_cfg.excluded) || MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) != c->m->h) return TRUE;
     Tracked t;
-    if (!Track(w, *c->m, t)) return TRUE;
-    if (c->firstTracked < 0) c->firstTracked = order;
-    c->out->push_back(t);
+    if (Track(w, *c->m, t)) c->out->wins.push_back(t);
     return TRUE;
+}
+
+Snapshot Collect(size_t mi) {
+    Snapshot s;
+    EnumCtx ctx{ &g_mons[mi], &s };
+    EnumWindows(CollectProc, (LPARAM)&ctx);
+    return s;
 }
 
 // Cheap part: is p in a gap of a draggable grid layout at all?
@@ -188,27 +205,46 @@ bool QuickHit(POINT p, size_t& mi, GapHit& hit, const CustomLayout*& layout) {
     return hit.col || hit.row;
 }
 
-// Full check: a gap with snapped windows on this monitor, and nothing in front covering the point.
-bool FindGrab(POINT p, Grab& out) {
-    size_t mi;
-    GapHit hit;
-    const CustomLayout* layout = nullptr;
-    if (!QuickHit(p, mi, hit, layout)) return false;
-    const MonCtx& m = g_mons[mi];
-    HWND under = GetAncestor(WindowFromPoint(p), GA_ROOT);
-    std::vector<Tracked> wins;
-    EnumCtx ctx{ &m, &wins, under };
-    EnumWindows(CollectProc, (LPARAM)&ctx);
-    if (wins.empty()) return false;  // nothing snapped here: an ordinary desktop click
-    // A window that visibly covers the point and sits in front of the snapped windows (floating
-    // on top, or maximized over them) keeps the click. One behind them, seen through the gap,
-    // doesn't; nor do the snapped windows' invisible resize borders reaching into the gap.
-    if (under && !IsDesktop(under)) {
-        RECT v = VisualRect(under);
-        if (PtInRect(&v, p) && ctx.underOrder >= 0 && ctx.underOrder < ctx.firstTracked) return false;
+// The dividers of hit where the pointer is in a gap you can actually see between two snapped
+// windows: a snapped window is what shows just beside the gap on both sides, and no snapped window
+// (one spanning the divider, or overflowing its zone) covers the pointer. A window behind the tiles
+// that shows through the gap doesn't matter; one in front of them hides the tiles beside the gap.
+GapHit VisibleHit(const MonCtx& m, const GridInfo& grid, const Snapshot& s, POINT p, GapHit hit) {
+    auto tracked = [&](HWND w) {
+        for (auto& t : s.wins)
+            if (t.w == w) return true;
+        return false;
+    };
+    // The window you see at q, as its front-to-back position: the frontmost whose visible frame
+    // contains it. Invisible resize borders reaching into the gap don't count.
+    auto shownAt = [&](POINT q) -> int {
+        for (int i = 0; i < (int)s.shown.size(); ++i)
+            if (PtInRect(&s.shown[i].r, q)) return i;
+        return INT_MAX;  // nothing: as far back as it gets
+    };
+    int atPointer = shownAt(p);
+    // A visible gap: two different snapped windows are what you see on either side, and what you
+    // see at the pointer is behind both of them, i.e. seen through the gap. A window spanning the
+    // line is the same on both sides or in front at the pointer; a floating one is in front.
+    auto gapBetween = [&](POINT q1, POINT q2) {
+        int a = shownAt(q1), b = shownAt(q2);
+        if (a == INT_MAX || b == INT_MAX || a == b) return false;
+        if (!tracked(s.shown[a].w) || !tracked(s.shown[b].w)) return false;
+        return atPointer > a && atPointer > b;
+    };
+    int d = m.spacing / 2 + std::max(2, m.spacing / 4);  // probe distance into each side, past the gap
+    GapHit out;
+    if (hit.col) {
+        RECT g = DividerRect(grid, m.work, m.spacing, true, hit.col);
+        for (int y : { p.y, p.y - m.spacing, p.y + m.spacing })  // at a corner the row gap is at p.y itself
+            if (gapBetween(POINT{ g.left - d, y }, POINT{ g.right + d, y })) { out.col = hit.col; break; }
     }
-    out = Grab{ mi, hit, layout->grid, std::move(wins) };
-    return true;
+    if (hit.row) {
+        RECT g = DividerRect(grid, m.work, m.spacing, false, hit.row);
+        for (int x : { p.x, p.x - m.spacing, p.x + m.spacing })
+            if (gapBetween(POINT{ x, g.top - d }, POINT{ x, g.bottom + d })) { out.row = hit.row; break; }
+    }
+    return out;
 }
 
 void ShowBars(size_t mi, const GridInfo& grid, GapHit hit, BYTE alpha, Frame f = Frame{}) {
@@ -227,10 +263,23 @@ void HideBars(Frame f = Frame{}) {
     Submit(std::move(f));
 }
 
-void ClearHover() {
+void HideHover() {
     if (s_hovering && !s_active) HideBars();
     s_hovering = false;
-    s_hoverGrab = Grab{};
+    s_shown = GapHit{};
+}
+
+void ClearHover() {
+    HideHover();
+    s_cache = HoverCache{};
+}
+
+// The snapped windows for this divider: from the cache when the pointer is still on it.
+const Snapshot& WindowsFor(size_t mi, GapHit hit) {
+    ULONGLONG now = GetTickCount64();
+    if (!s_cache.valid || s_cache.mon != mi || s_cache.hit.col != hit.col || s_cache.hit.row != hit.row || now - s_cache.at > kCacheMs)
+        s_cache = HoverCache{ true, mi, hit, now, Collect(mi) };
+    return s_cache.snap;
 }
 
 // Faint bar while the pointer is over a gap that a press would grab.
@@ -241,12 +290,13 @@ void Hover(POINT p) {
     GapHit hit;
     const CustomLayout* layout = nullptr;
     if (buttons || !QuickHit(p, mi, hit, layout)) { ClearHover(); return; }
-    if (s_hovering && mi == s_hoverGrab.mon && hit.col == s_hoverGrab.hit.col && hit.row == s_hoverGrab.hit.row) return;
-    Grab g;  // the full check only runs when the pointer reaches a new divider
-    if (!FindGrab(p, g)) { ClearHover(); return; }
+    const Snapshot& snap = WindowsFor(mi, hit);
+    GapHit vis = snap.wins.empty() ? GapHit{} : VisibleHit(g_mons[mi], layout->grid, snap, p, hit);
+    if (!vis.col && !vis.row) { HideHover(); return; }
+    if (s_hovering && vis.col == s_shown.col && vis.row == s_shown.row) return;
     s_hovering = true;
-    ShowBars(mi, g.grid, hit, kHoverAlpha);
-    s_hoverGrab = std::move(g);
+    s_shown = vis;
+    ShowBars(mi, layout->grid, vis, kHoverAlpha);
 }
 
 struct Placement { HWND w; RECT r; };  // visible frame rect; PlaceWindow adds the invisible borders
@@ -269,28 +319,25 @@ std::vector<RECT> Outlines() {
     return out;
 }
 
-// Called from the mouse hook on a left press: must be quick. Reuses the hover check when the
-// pointer got here by moving (the usual case); only a press without a hover runs the full check.
+// Called from the mouse hook on a left press: must be quick. When the pointer got here by moving
+// (the usual case) the snapped windows are already cached, so no EnumWindows runs in the hook.
 bool Begin(POINT p) {
     if (s_active) return false;
-    Grab g;
     size_t mi;
     GapHit hit;
     const CustomLayout* layout = nullptr;
-    if (s_hovering && QuickHit(p, mi, hit, layout) && mi == s_hoverGrab.mon && hit.col == s_hoverGrab.hit.col && hit.row == s_hoverGrab.hit.row) {
-        g = s_hoverGrab;
-        g.grid = layout->grid;
-        // Windows may have moved since the hover started; keep the ones still in their zones.
-        std::vector<Tracked> still;
-        for (auto& t : g.wins) {
-            Tracked now;
-            if (IsWindow(t.w) && !IsZoomed(t.w) && Track(t.w, g_mons[mi], now)) still.push_back(now);
-        }
-        g.wins = std::move(still);
-        if (g.wins.empty()) return false;
-    } else if (!FindGrab(p, g)) {
-        return false;
+    if (!QuickHit(p, mi, hit, layout)) return false;
+    // Cached windows may have moved since; keep the ones still in their zones.
+    const Snapshot& snap = WindowsFor(mi, hit);
+    std::vector<Tracked> wins;
+    for (auto& t : snap.wins) {
+        Tracked now;
+        if (IsWindow(t.w) && !IsZoomed(t.w) && Track(t.w, g_mons[mi], now)) wins.push_back(now);
     }
+    if (wins.empty()) return false;
+    GapHit vis = VisibleHit(g_mons[mi], layout->grid, snap, p, hit);
+    if (!vis.col && !vis.row) return false;  // no visible gap between windows here: an ordinary click
+    Grab g{ mi, vis, layout->grid, std::move(wins) };
     const MonCtx& m = g_mons[g.mon];
     s_offset = POINT{ 0, 0 };
     if (g.hit.col) { RECT r = DividerRect(g.grid, m.work, m.spacing, true, g.hit.col); s_offset.x = p.x - (r.left + r.right) / 2; }
@@ -299,6 +346,7 @@ bool Begin(POINT p) {
     s_grid = s_drag.grid;
     s_active = true;
     s_hovering = false;
+    s_shown = GapHit{};
     s_last = p;
     ShowBars(s_drag.mon, s_grid, s_drag.hit, kDragAlpha);
     return true;
@@ -414,6 +462,16 @@ int GapDragTest(int phase, POINT p) {
     case 2: Move(p); Finish(false); break;
     case 3: Finish(true); break;
     case 4: Hover(p); return s_hovering;
-    case 5: return IsWindowVisible(s_bars[0]) || IsWindowVisible(s_bars[1]);    }
+    case 5: return IsWindowVisible(s_bars[0]) || IsWindowVisible(s_bars[1]);
+    case 7: {  // TEMP diagnostic: snapshot at p
+        size_t mi;
+        GapHit hit;
+        const CustomLayout* layout = nullptr;
+        if (!QuickHit(p, mi, hit, layout)) return -1;
+        s_cache = HoverCache{};
+        const Snapshot& snap = WindowsFor(mi, hit);
+        GapHit vis = VisibleHit(g_mons[mi], layout->grid, snap, p, hit);
+        return (int)snap.wins.size() | (int)snap.shown.size() << 8 | (vis.col ? 1 : 0) << 16 | (vis.row ? 1 : 0) << 17 | (hit.col ? 1 : 0) << 18;
+    }    }
     return s_active;
 }
