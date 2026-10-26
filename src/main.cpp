@@ -613,7 +613,8 @@ static void Reflow(const std::vector<SnappedWindow>& before, const std::vector<M
         int t = MapCombo(om.grid, s.combo, nm->grid);
         if (t < 0) continue;
         const Combo& c = nm->grid.combos[t];
-        PlaceWindow(s.w, c.actual);
+        RECT cur = VisualRect(s.w);
+        if (!EqualRect(&cur, &c.actual)) PlaceWindow(s.w, c.actual);  // e.g. a gap drag already put it there
         MarkSnapped(s.w, *nm, c);
     }
 }

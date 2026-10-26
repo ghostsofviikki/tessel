@@ -24,23 +24,20 @@ struct Grab {
 };
 
 // ---------- preview thread ----------
-// While dragging, only Tessel's own lightweight windows move: translucent outlines show where each
-// window will go, plus the divider bar. Resizing other apps live holds the window manager's lock for
-// milliseconds per window (which stalls the pointer for everyone) and shows half-painted frames, so
-// the real windows are resized once, on release. A worker thread owns the outline and bar windows,
-// so the main thread, which runs the mouse hook, never waits for them.
+// While dragging, only Tessel's own small windows move: outlines show where each window will go,
+// plus the divider bar. Resizing other apps live holds the window manager's lock for milliseconds
+// per window (which stalls the pointer for everyone) and shows half-painted frames, so the real
+// windows are resized once, on release. Each outline is four thin edge windows: moving and resizing
+// those is cheap, unlike a zone-sized layered window that DWM recomposites on every resize. A worker
+// thread owns them, so the main thread, which runs the mouse hook, never waits for them.
 
-struct Placement { HWND w; RECT r; };  // visible frame rect; PlaceWindow adds the invisible borders
 struct Frame {
-    std::vector<RECT> ghosts;          // preview outlines; empty hides them
+    std::vector<RECT> outlines;        // empty hides them
+    int edge = 4;                      // outline thickness in px
     RECT bars[2]{};
     bool barOn[2]{};
     BYTE alpha = kDragAlpha;
-    std::vector<Placement> places;     // final sizes, applied once (on release)
 };
-
-constexpr BYTE kGhostAlpha = 235;
-constexpr COLORREF kGhostKey = RGB(255, 0, 255);  // painted inside the outline: fully transparent
 
 std::mutex s_mu;
 Frame s_frame;
@@ -50,26 +47,20 @@ HANDLE s_frameEvent;
 HANDLE s_moverReady;
 HINSTANCE s_inst;
 HWND s_bars[2];                // owned by the worker
-std::vector<HWND> s_ghosts;    // owned by the worker, created as needed
+std::vector<HWND> s_edges;     // owned by the worker, created as needed (4 per outline)
 BYTE s_barAlpha[2] = { 0, 0 };
 
 void Submit(Frame f) {
     {
         std::lock_guard<std::mutex> lock(s_mu);
-        // A newer frame replaces a queued one, but a queued final placement is never dropped.
-        if (s_frameQueued && f.places.empty() && !s_frame.places.empty()) f.places = std::move(s_frame.places);
-        s_frame = std::move(f);
+        s_frame = std::move(f);  // only the newest frame matters
         s_frameQueued = true;
     }
     SetEvent(s_frameEvent);
 }
 
-COLORREF Mix(COLORREF a, COLORREF b, double t) {
-    auto ch = [&](int x, int y) { return (BYTE)(x + (y - x) * t + 0.5); };
-    return RGB(ch(GetRValue(a), GetRValue(b)), ch(GetGValue(a), GetGValue(b)), ch(GetBValue(a), GetBValue(b)));
-}
-
-LRESULT CALLBACK BarProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+// Bars and outline edges: a solid fill in the zone color.
+LRESULT CALLBACK SolidProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_ERASEBKGND) {
         RECT r;
         GetClientRect(w, &r);
@@ -80,40 +71,11 @@ LRESULT CALLBACK BarProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, msg, wp, lp);
 }
 
-// A border in the zone color with a see-through inside, so the windows stay visible underneath.
-LRESULT CALLBACK GhostProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_ERASEBKGND) {
-        HDC dc = (HDC)wp;
-        RECT r;
-        GetClientRect(w, &r);
-        int thick = MulDiv(3, (int)GetDpiForWindow(w), 96);
-        SetDCBrushColor(dc, g_cfg.overlayColor);
-        FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
-        InflateRect(&r, -thick, -thick);
-        SetDCBrushColor(dc, Mix(g_cfg.overlayColor, RGB(255, 255, 255), 0.7));
-        FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));  // thin light inner line for contrast
-        InflateRect(&r, -1, -1);
-        SetDCBrushColor(dc, kGhostKey);
-        FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
-        return 1;
-    }
-    if (msg == WM_PAINT) {
-        PAINTSTRUCT ps;
-        BeginPaint(w, &ps);
-        EndPaint(w, &ps);
-        return 0;
-    }
-    return DefWindowProcW(w, msg, wp, lp);
-}
-
-HWND Ghost(size_t i) {
-    while (s_ghosts.size() <= i) {
-        HWND g = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Tessel.GapGhost", L"",
-                                 WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, s_inst, nullptr);
-        SetLayeredWindowAttributes(g, kGhostKey, kGhostAlpha, LWA_COLORKEY | LWA_ALPHA);
-        s_ghosts.push_back(g);
-    }
-    return s_ghosts[i];
+HWND MakeSolid(BYTE alpha) {
+    HWND w = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Tessel.GapSolid", L"",
+                             WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, s_inst, nullptr);
+    SetLayeredWindowAttributes(w, 0, alpha, LWA_ALPHA);
+    return w;
 }
 
 void TakeFrame() {
@@ -125,52 +87,40 @@ void TakeFrame() {
         s_frame = Frame{};
         s_frameQueued = false;
     }
-    // Real windows first, so they are in place under the outlines before those disappear.
-    for (auto& p : f.places)
-        if (IsWindow(p.w)) PlaceWindow(p.w, p.r);
     for (int i = 0; i < 2; ++i)
         if (f.barOn[i] && s_barAlpha[i] != f.alpha) {
             SetLayeredWindowAttributes(s_bars[i], 0, f.alpha, LWA_ALPHA);
             s_barAlpha[i] = f.alpha;
         }
-    for (size_t i = 0; i < f.ghosts.size(); ++i) Ghost(i);
+    std::vector<RECT> edges;
+    for (const RECT& r : f.outlines) {
+        int e = f.edge;
+        edges.push_back(RECT{ r.left, r.top, r.right, r.top + e });          // top
+        edges.push_back(RECT{ r.left, r.bottom - e, r.right, r.bottom });    // bottom
+        edges.push_back(RECT{ r.left, r.top + e, r.left + e, r.bottom - e }); // left
+        edges.push_back(RECT{ r.right - e, r.top + e, r.right, r.bottom - e });// right
+    }
+    while (s_edges.size() < edges.size()) s_edges.push_back(MakeSolid(kDragAlpha));
     // Everything moves in one step, so outlines and bar never drift apart.
-    HDWP dwp = BeginDeferWindowPos((int)s_ghosts.size() + 2);
+    HDWP dwp = BeginDeferWindowPos((int)s_edges.size() + 2);
     const UINT show = SWP_NOACTIVATE | SWP_SHOWWINDOW, hide = SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
-    for (size_t i = 0; i < s_ghosts.size() && dwp; ++i) {
-        if (i < f.ghosts.size()) {
-            const RECT& r = f.ghosts[i];
-            dwp = DeferWindowPos(dwp, s_ghosts[i], HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, show);
-        } else if (IsWindowVisible(s_ghosts[i])) {
-            dwp = DeferWindowPos(dwp, s_ghosts[i], nullptr, 0, 0, 0, 0, hide);
-        }
-    }
-    for (int i = 0; i < 2 && dwp; ++i) {
-        if (f.barOn[i]) {
-            const RECT& r = f.bars[i];
-            dwp = DeferWindowPos(dwp, s_bars[i], HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, show);
-        } else if (IsWindowVisible(s_bars[i])) {
-            dwp = DeferWindowPos(dwp, s_bars[i], nullptr, 0, 0, 0, 0, hide);
-        }
-    }
+    auto place = [&](HWND w, bool on, const RECT& r) {
+        if (!dwp) return;
+        if (on) dwp = DeferWindowPos(dwp, w, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, show);
+        else if (IsWindowVisible(w)) dwp = DeferWindowPos(dwp, w, nullptr, 0, 0, 0, 0, hide);
+    };
+    for (size_t i = 0; i < s_edges.size(); ++i) place(s_edges[i], i < edges.size(), i < edges.size() ? edges[i] : RECT{});
+    for (int i = 0; i < 2; ++i) place(s_bars[i], f.barOn[i], f.bars[i]);
     if (dwp) EndDeferWindowPos(dwp);
 }
 
 DWORD WINAPI MoverThread(LPVOID) {
-    WNDCLASSW bc{};
-    bc.lpfnWndProc = BarProc;
-    bc.hInstance = s_inst;
-    bc.lpszClassName = L"Tessel.GapBar";
-    RegisterClassW(&bc);
-    WNDCLASSW gc{};
-    gc.style = CS_HREDRAW | CS_VREDRAW;  // repaint the border whenever an outline is resized
-    gc.lpfnWndProc = GhostProc;
-    gc.hInstance = s_inst;
-    gc.lpszClassName = L"Tessel.GapGhost";
-    RegisterClassW(&gc);
-    for (HWND& b : s_bars)
-        b = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, bc.lpszClassName, L"",
-                            WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, s_inst, nullptr);
+    WNDCLASSW sc{};
+    sc.lpfnWndProc = SolidProc;
+    sc.hInstance = s_inst;
+    sc.lpszClassName = L"Tessel.GapSolid";
+    RegisterClassW(&sc);
+    for (HWND& b : s_bars) b = MakeSolid(kDragAlpha);
     SetEvent(s_moverReady);
     for (;;) {
         DWORD r = MsgWaitForMultipleObjects(1, &s_frameEvent, FALSE, INFINITE, QS_ALLINPUT);
@@ -299,6 +249,8 @@ void Hover(POINT p) {
     s_hoverGrab = std::move(g);
 }
 
+struct Placement { HWND w; RECT r; };  // visible frame rect; PlaceWindow adds the invisible borders
+
 // Where each tracked window goes on s_grid (its zone combination's rect).
 std::vector<Placement> Layout() {
     std::vector<Placement> out;
@@ -358,7 +310,8 @@ void Move(POINT p) {
     s_grid = s_drag.grid;
     MoveDivider(s_grid, s_drag.hit, g_mons[s_drag.mon].work, POINT{ p.x - s_offset.x, p.y - s_offset.y });
     Frame f;
-    f.ghosts = Outlines();
+    f.outlines = Outlines();
+    f.edge = std::max(3, g_mons[s_drag.mon].spacing / 3);  // scales with the gap, so with DPI too
     ShowBars(s_drag.mon, s_grid, s_drag.hit, kDragAlpha, std::move(f));
 }
 
@@ -366,11 +319,13 @@ void Finish(bool cancel) {
     if (!s_active) return;
     s_active = false;
     bool changed = !cancel && !SameGrid(s_grid, s_drag.grid);
-    // One resize per window, on the worker, then the outlines and bar go away. A cancelled drag
-    // never moved the windows, so there is nothing to put back.
-    Frame f;
-    if (changed) f.places = Layout();
-    HideBars(std::move(f));
+    HideBars();  // outlines and bar go away; a cancelled drag never moved the windows
+    // One resize per window, one after another, here: then the layout save finds every window
+    // already in its new zone and doesn't move it again. (Two resizes racing each other, from
+    // the worker and from the save, left some apps drawing their content offset in the frame.)
+    if (changed)
+        for (auto& p : Layout())
+            if (IsWindow(p.w)) PlaceWindow(p.w, p.r);
     size_t mon = s_drag.mon;
     GridInfo grid = s_grid;
     s_drag = Grab{};
