@@ -8,6 +8,10 @@
 void GapDragInit(HINSTANCE inst);
 void GapDragShutdown();
 bool GapDragActive();
+// Resizing a snapped window by its edge moves the zone divider under that edge instead
+// (EVENT_SYSTEM_MOVESIZESTART / END). Does nothing for moves or windows not in a zone.
+void GapResizeStart(HWND w);
+void GapResizeEnd(HWND w);
 void GapDragCancel();  // Esc: puts the windows and the layout back
 // Test entry without real mouse input. phase 0 = press at p, 1 = move to p, 2 = release, 3 = cancel,
 // 4 = hover at p (returns whether the faint bar shows), 5 = whether any bar is visible.

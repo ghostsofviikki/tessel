@@ -25,6 +25,7 @@ static constexpr UINT WM_APP_FSCHANGE = WM_APP + 3;
 static constexpr UINT WM_APP_SNAP_WINDOW = WM_APP + 4;  // test entry: wParam = dir | jump << 8, lParam = HWND
 static constexpr UINT WM_APP_DRAG_TEST = WM_APP + 5;    // test entry: wParam = x | y << 16 | keepOpen << 31, lParam = HWND
 static constexpr UINT WM_APP_GAP_TEST = WM_APP + 6;     // test entry: wParam = x | y << 16, lParam = phase; returns 1 if active
+static constexpr UINT WM_APP_RESIZE_TEST = WM_APP + 7;  // test entry: wParam = 0 start / 1 end of an edge resize, lParam = HWND
 static constexpr UINT_PTR TIMER_RELOAD = 1, TIMER_OVERLAY = 2;
 enum { ID_SETTINGS = 100, ID_EXIT };
 static constexpr int HOTKEY_EDITOR = 1;
@@ -70,6 +71,8 @@ static const char* kDefaultIni =
     "snap_area_px=20\r\n"
     "; Drag the empty gap between snapped windows to resize them (moves that divider of the layout)\r\n"
     "gap_drag=1\r\n"
+    "; Resizing a snapped window by its edge resizes its zone (and its neighbours) instead\r\n"
+    "zone_resize=1\r\n"
     "; Briefly highlight the target rectangle\r\n"
     "overlay=1\r\n"
     "overlay_ms=200\r\n"
@@ -137,6 +140,7 @@ static void LoadConfig() {
     c.dragSnap = GetPrivateProfileIntW(L"tessel", L"drag_snap", 1, g_iniPath.c_str()) != 0;
     c.snapArea = GetPrivateProfileIntW(L"tessel", L"snap_area", 1, g_iniPath.c_str()) != 0;
     c.gapDrag = GetPrivateProfileIntW(L"tessel", L"gap_drag", 1, g_iniPath.c_str()) != 0;
+    c.zoneResize = GetPrivateProfileIntW(L"tessel", L"zone_resize", 1, g_iniPath.c_str()) != 0;
     c.snapAreaPx = std::clamp((int)GetPrivateProfileIntW(L"tessel", L"snap_area_px", 20, g_iniPath.c_str()), 0, 200);
     g_cfg = c;
 }
@@ -654,10 +658,12 @@ static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LON
     if (!w || obj != OBJID_WINDOW || child != CHILDID_SELF || GetAncestor(w, GA_ROOT) != w) return;
     if (ev == EVENT_SYSTEM_MOVESIZESTART) {
         if (g_cfg.enabled) DragSnapStart(w);
+        GapResizeStart(w);  // in case this turns out to be an edge resize of a snapped window
         return;
     }
     if (ev == EVENT_SYSTEM_MOVESIZEEND) {
-        DragSnapEnd(w);  // snaps if the zones were up
+        DragSnapEnd(w);     // snaps if the zones were up (a move)
+        GapResizeEnd(w);    // moves the zone divider (a resize)
         // A window dragged into a zone by mouse counts as that app's last zone too.
         if (MonCtx* m = CtxForWindow(w)) {
             int c = CurrentCombo(w, *m);
@@ -782,6 +788,10 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_APP_DRAG_TEST:
         DragSnapTest((HWND)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) }, (wp >> 31) & 1);
+        return 0;
+    case WM_APP_RESIZE_TEST:
+        if (wp == 0) GapResizeStart((HWND)lp);
+        else GapResizeEnd((HWND)lp);
         return 0;
     case WM_APP_GAP_TEST:
         return GapDragTest((int)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) });

@@ -72,11 +72,20 @@ When windows are snapped side by side, press in the empty gap between them and d
 When the pointer is over a gap you can drag, a faint bar in your zone color appears there; it turns solid while you drag. During the drag, outlines in your zone color show where every affected window will go, and they follow the pointer from wherever you grabbed the line. The windows themselves resize once, when you let go. Resizing them live made the pointer stutter and showed half-drawn windows, because every app redraws at its own speed. Letting go resizes the windows and saves the new position into the layout, the same as moving a divider in the editor, so Win+Arrow, new windows and the editor all use the new sizes. Esc or a right-click during the drag puts everything back.
 
 Rules:
-- **Gap only:** a click that lands on a window is never taken. That includes a floating or maximized window in front of the tiles. A window behind the tiles that shows through the gap doesn't block it.
-- **When it works:** grid layouts with a gap larger than 0, on a monitor where at least one window is snapped.
+- **A window beside the gap:** at least one side must be a snapped window; the other side can be another snapped window or an empty zone. With no snapped window next to the gap, there's no bar.
+- **Gap only:** a click that lands on a window is never taken. That includes a window spanning the line, and a floating or maximized window in front of the tiles. A window behind the tiles that shows through the gap doesn't block it.
+- **When it works:** grid layouts with a gap larger than 0.
 - **Limits:** every row and column stays at least 5% wide. Apps with a minimum size stop shrinking at that size.
 
 Turn it off in Settings → Mouse, or with `gap_drag=0`.
+
+## Resizing a snapped window by its edge
+
+Dragging the edge of a snapped window resizes its **zone** instead of just the window:
+- **Inner edge** (one that faces another zone): the line between the zones follows the edge. While you drag, outlines show where the neighboring windows will go. On release every window snaps to the new sizes and the layout is saved, just like dragging the gap.
+- **Outer edge** (the screen side): there's no line to move, so the window goes back into its zone.
+
+Turn it off in Settings → Mouse ("Window edges resize their zone"), or with `zone_resize=0`, to resize snapped windows freely again.
 
 ## New windows
 

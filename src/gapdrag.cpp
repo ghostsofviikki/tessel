@@ -224,14 +224,19 @@ GapHit VisibleHit(const MonCtx& m, const GridInfo& grid, const Snapshot& s, POIN
         return INT_MAX;  // nothing: as far back as it gets
     };
     int atPointer = shownAt(p);
-    // A visible gap: two different snapped windows are what you see on either side, and what you
-    // see at the pointer is behind both of them, i.e. seen through the gap. A window spanning the
-    // line is the same on both sides or in front at the pointer; a floating one is in front.
+    // A visible gap: a snapped window is what you see on at least one side, and the other side is
+    // another snapped window or empty space (desktop, or whatever lies behind). What you see at the
+    // pointer is behind the snapped window(s), i.e. seen through the gap. A window spanning the line
+    // is the same on both sides or in front at the pointer; a floating one in front hides the tiles.
     auto gapBetween = [&](POINT q1, POINT q2) {
         int a = shownAt(q1), b = shownAt(q2);
-        if (a == INT_MAX || b == INT_MAX || a == b) return false;
-        if (!tracked(s.shown[a].w) || !tracked(s.shown[b].w)) return false;
-        return atPointer > a && atPointer > b;
+        if (a == b) return false;
+        bool ta = a != INT_MAX && tracked(s.shown[a].w), tb = b != INT_MAX && tracked(s.shown[b].w);
+        if (!ta && !tb) return false;  // no snapped window beside the gap: nothing to resize, no bar
+        // An untracked side counts as empty only if it lies behind the snapped window across from it.
+        if (!ta && a < b) return false;
+        if (!tb && b < a) return false;
+        return (!ta || atPointer > a) && (!tb || atPointer > b);
     };
     int d = m.spacing / 2 + std::max(2, m.spacing / 4);  // probe distance into each side, past the gap
     GapHit out;
@@ -302,22 +307,34 @@ void Hover(POINT p) {
 
 struct Placement { HWND w; RECT r; };  // visible frame rect; PlaceWindow adds the invisible borders
 
-// Where each tracked window goes on s_grid (its zone combination's rect).
-std::vector<Placement> Layout() {
+// Where each window goes on grid (its zone combination's rect); skip is left out.
+std::vector<Placement> LayoutFor(size_t mon, const GridInfo& grid, const std::vector<Tracked>& wins, HWND skip = nullptr) {
     std::vector<Placement> out;
-    const MonCtx& m = g_mons[s_drag.mon];
-    ComboGrid g = BuildCombos(GridZones(s_grid, m.work, m.spacing), g_cfg.maxSpan);
-    for (auto& t : s_drag.wins) {
+    const MonCtx& m = g_mons[mon];
+    ComboGrid g = BuildCombos(GridZones(grid, m.work, m.spacing), g_cfg.maxSpan);
+    for (auto& t : wins) {
+        if (t.w == skip) continue;
         int k = FindCombo(g, t.x, t.y);
         if (k >= 0) out.push_back(Placement{ t.w, g.combos[k].actual });
     }
     return out;
 }
 
-std::vector<RECT> Outlines() {
+std::vector<Placement> Layout() { return LayoutFor(s_drag.mon, s_grid, s_drag.wins); }
+
+std::vector<RECT> Outlines(const std::vector<Placement>& places) {
     std::vector<RECT> out;
-    for (auto& p : Layout()) out.push_back(p.r);
+    for (auto& p : places) out.push_back(p.r);
     return out;
+}
+
+std::vector<RECT> Outlines() { return Outlines(Layout()); }
+
+// One resize per window, one after another, on this thread (see Finish). Excluded apps and
+// windows Tessel can't move (elevated) are skipped.
+void PlaceAll(const std::vector<Placement>& places) {
+    for (auto& p : places)
+        if (IsWindow(p.w) && IsSnappable(p.w, g_cfg.excluded)) PlaceWindow(p.w, p.r);
 }
 
 // Called from the mouse hook on a left press: must be quick. When the pointer got here by moving
@@ -373,14 +390,76 @@ void Finish(bool cancel) {
     // already in its new zone and doesn't move it again. (Two resizes racing each other, from
     // the worker and from the save, left some apps drawing their content offset in the frame.)
     // Excluded apps and windows Tessel can't move (elevated) are checked here, not in the mouse hook.
-    if (changed)
-        for (auto& p : Layout())
-            if (IsWindow(p.w) && IsSnappable(p.w, g_cfg.excluded)) PlaceWindow(p.w, p.r);
+    if (changed) PlaceAll(Layout());
     size_t mon = s_drag.mon;
     GridInfo grid = s_grid;
     s_drag = Grab{};
     ClearHover();   // the next mouse move shows the faint bar again where the divider is now
     if (changed) SaveLayoutGrid(mon, grid);
+}
+
+// ---------- resizing a snapped window by its edge moves the zone divider ----------
+// Windows resizes the window itself (smooth: it's the app's own resize loop); meanwhile outlines
+// show where the neighbours will go. On release every window snaps to the new zones and the
+// layout is saved. Outer edges (screen side) have no divider, so the window just snaps back.
+
+struct EdgeResize {
+    bool active = false;
+    HWND w = nullptr;
+    size_t mon = SIZE_MAX;
+    GridInfo grid;
+    Span x, y;
+    RECT start{};
+    std::vector<Tracked> wins;
+    HWINEVENTHOOK loc = nullptr;
+};
+EdgeResize s_er;
+
+// The grid divider at pixel position pos (a column boundary if column), or 0.
+int BoundaryAt(const GridInfo& g, const MonCtx& m, bool column, int pos) {
+    int n = column ? g.cols : g.rows;
+    for (int i = 1; i < n; ++i) {
+        RECT r = DividerRect(g, m.work, m.spacing, column, i);
+        if (std::abs((column ? (r.left + r.right) : (r.top + r.bottom)) / 2 - pos) <= 1) return i;
+    }
+    return 0;
+}
+
+// The grid with the dividers moved to wherever the window's moved edges are now.
+GridInfo ResizedGrid(RECT now, GapHit& moved) {
+    const MonCtx& m = g_mons[s_er.mon];
+    const ComboGrid& cg = m.grid;
+    GridInfo g = s_er.grid;
+    int half = m.spacing / 2;
+    moved = GapHit{};
+    RECT logical{ cg.xs[s_er.x.a], cg.ys[s_er.y.a], cg.xs[s_er.x.b + 1], cg.ys[s_er.y.b + 1] };
+    if (now.right != s_er.start.right) { if (int i = BoundaryAt(g, m, true, logical.right)) { MoveDivider(g, GapHit{ i, 0 }, m.work, POINT{ now.right + half, 0 }); moved.col = i; } }
+    else if (now.left != s_er.start.left) { if (int i = BoundaryAt(g, m, true, logical.left)) { MoveDivider(g, GapHit{ i, 0 }, m.work, POINT{ now.left - half, 0 }); moved.col = i; } }
+    if (now.bottom != s_er.start.bottom) { if (int i = BoundaryAt(g, m, false, logical.bottom)) { MoveDivider(g, GapHit{ 0, i }, m.work, POINT{ 0, now.bottom + half }); moved.row = i; } }
+    else if (now.top != s_er.start.top) { if (int i = BoundaryAt(g, m, false, logical.top)) { MoveDivider(g, GapHit{ 0, i }, m.work, POINT{ 0, now.top - half }); moved.row = i; } }
+    return g;
+}
+
+bool Resizing(RECT now) {
+    return (now.right - now.left) != (s_er.start.right - s_er.start.left) || (now.bottom - now.top) != (s_er.start.bottom - s_er.start.top);
+}
+
+void CALLBACK LocationProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG child, DWORD, DWORD) {
+    if (!s_er.active || w != s_er.w || obj != OBJID_WINDOW || child != CHILDID_SELF) return;
+    RECT now = VisualRect(w);
+    if (!Resizing(now)) return;  // a move: drag snapping's business
+    GapHit moved;
+    GridInfo g = ResizedGrid(now, moved);
+    if (!moved.col && !moved.row) { HideBars(); return; }
+    Frame f;
+    f.outlines = Outlines(LayoutFor(s_er.mon, g, s_er.wins, s_er.w));  // the window itself resizes on its own
+    f.edge = std::max(3, g_mons[s_er.mon].spacing / 3);
+    ShowBars(s_er.mon, g, moved, kDragAlpha, std::move(f));
+}
+
+void StopEdgeResize() {
+    if (s_er.loc) UnhookWinEvent(s_er.loc);
+    s_er = EdgeResize{};
 }
 
 LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
@@ -454,6 +533,56 @@ void GapDragShutdown() {
 }
 
 bool GapDragActive() { return s_active; }
+
+void GapResizeStart(HWND w) {
+    StopEdgeResize();
+    if (!g_cfg.enabled || !g_cfg.zoneResize || s_active || IsZoomed(w)) return;
+    HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+    size_t mi = SIZE_MAX;
+    for (size_t i = 0; i < g_mons.size(); ++i)
+        if (g_mons[i].h == h) mi = i;
+    if (mi == SIZE_MAX || !g_mons[mi].ok) return;
+    const CustomLayout* layout = AppliedCustom(g_mons[mi]);
+    if (!layout || !layout->isGrid) return;
+    Tracked self;
+    if (!Track(w, g_mons[mi], self)) return;  // not in a zone: an ordinary resize
+    s_er.active = true;
+    s_er.w = w;
+    s_er.mon = mi;
+    s_er.grid = layout->grid;
+    s_er.x = self.x;
+    s_er.y = self.y;
+    s_er.start = VisualRect(w);
+    s_er.wins = Collect(mi).wins;
+    bool listed = false;
+    for (auto& t : s_er.wins) listed |= t.w == w;
+    if (!listed) s_er.wins.push_back(self);
+    // Follow the resize as it happens, for the outlines. Only this app's windows, only until release.
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    s_er.loc = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, LocationProc, pid, 0, WINEVENT_OUTOFCONTEXT);
+}
+
+void GapResizeEnd(HWND w) {
+    if (!s_er.active || w != s_er.w) return;
+    RECT now = VisualRect(w);
+    bool resized = Resizing(now);
+    GapHit moved;
+    GridInfo grid = resized ? ResizedGrid(now, moved) : s_er.grid;
+    size_t mon = s_er.mon;
+    GridInfo start = s_er.grid;
+    std::vector<Tracked> wins = s_er.wins;
+    Tracked self{ w, s_er.x, s_er.y, RECT{} };
+    StopEdgeResize();
+    if (!resized) return;  // it was a move
+    HideBars();
+    if ((!moved.col && !moved.row) || SameGrid(grid, start)) {
+        PlaceAll(LayoutFor(mon, start, { self }));  // an outer edge: no divider there, back into the zone
+        return;
+    }
+    PlaceAll(LayoutFor(mon, grid, wins));
+    SaveLayoutGrid(mon, grid);
+}
 
 void GapDragCancel() { Finish(true); }
 

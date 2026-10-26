@@ -25,6 +25,7 @@ struct Config {
     bool snapArea = true;       // zone snapping: the two/four-zone area reaches into the zones...
     int snapAreaPx = 20;        // ...by this many pixels (at 100% scaling)
     bool gapDrag = true;        // drag the gap between snapped windows to resize them
+    bool zoneResize = true;     // resizing a snapped window by its edge resizes its zone instead
 };
 
 extern HINSTANCE g_inst;
