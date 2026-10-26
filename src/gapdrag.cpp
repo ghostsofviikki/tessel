@@ -409,11 +409,25 @@ struct EdgeResize {
     size_t mon = SIZE_MAX;
     GridInfo grid;
     Span x, y;
+    int combo = -1;  // its combination in the monitor's grid
     RECT start{};
     std::vector<Tracked> wins;
     HWINEVENTHOOK loc = nullptr;
 };
 EdgeResize s_er;
+
+// Snap mode: the window grows/shrinks by whole zones. Line mode: the zone line follows the edge.
+// Shift during the drag switches to the other one.
+bool LineMode() {
+    bool line = g_cfg.edgeResize == 2;
+    return (GetAsyncKeyState(VK_SHIFT) & 0x8000) ? !line : line;
+}
+
+// Snap mode: where the window goes for its current size.
+int SnapTarget(RECT now) {
+    const MonCtx& m = g_mons[s_er.mon];
+    return SnapResize(m.grid, s_er.combo, s_er.start, now, m.spacing);
+}
 
 // The grid divider at pixel position pos (a column boundary if column), or 0.
 int BoundaryAt(const GridInfo& g, const MonCtx& m, bool column, int pos) {
@@ -448,6 +462,14 @@ void CALLBACK LocationProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG child, D
     if (!s_er.active || w != s_er.w || obj != OBJID_WINDOW || child != CHILDID_SELF) return;
     RECT now = VisualRect(w);
     if (!Resizing(now)) return;  // a move: drag snapping's business
+    if (!LineMode()) {
+        int k = SnapTarget(now);
+        Frame f;
+        if (k >= 0) f.outlines.push_back(g_mons[s_er.mon].grid.combos[k].actual);  // where it will snap to
+        f.edge = std::max(3, g_mons[s_er.mon].spacing / 3);
+        ShowBars(s_er.mon, s_er.grid, GapHit{}, kDragAlpha, std::move(f));
+        return;
+    }
     GapHit moved;
     GridInfo g = ResizedGrid(now, moved);
     if (!moved.col && !moved.row) { HideBars(); return; }
@@ -536,7 +558,7 @@ bool GapDragActive() { return s_active; }
 
 void GapResizeStart(HWND w) {
     StopEdgeResize();
-    if (!g_cfg.enabled || !g_cfg.zoneResize || s_active || IsZoomed(w)) return;
+    if (!g_cfg.enabled || g_cfg.edgeResize == 0 || s_active || IsZoomed(w)) return;
     HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
     size_t mi = SIZE_MAX;
     for (size_t i = 0; i < g_mons.size(); ++i)
@@ -552,6 +574,7 @@ void GapResizeStart(HWND w) {
     s_er.grid = layout->grid;
     s_er.x = self.x;
     s_er.y = self.y;
+    s_er.combo = FindCombo(g_mons[mi].grid, self.x, self.y);
     s_er.start = VisualRect(w);
     s_er.wins = Collect(mi).wins;
     bool listed = false;
@@ -567,6 +590,15 @@ void GapResizeEnd(HWND w) {
     if (!s_er.active || w != s_er.w) return;
     RECT now = VisualRect(w);
     bool resized = Resizing(now);
+    if (resized && !LineMode()) {
+        // Snap mode: one zone more or less, wherever the edges ended up; the layout stays as it is.
+        int k = SnapTarget(now);
+        size_t mon = s_er.mon;
+        StopEdgeResize();
+        HideBars();
+        if (k >= 0) PlaceAll({ Placement{ w, g_mons[mon].grid.combos[k].actual } });
+        return;
+    }
     GapHit moved;
     GridInfo grid = resized ? ResizedGrid(now, moved) : s_er.grid;
     size_t mon = s_er.mon;

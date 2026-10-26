@@ -81,11 +81,13 @@ Turn it off in Settings → Mouse, or with `gap_drag=0`.
 
 ## Resizing a snapped window by its edge
 
-Dragging the edge of a snapped window resizes its **zone** instead of just the window:
-- **Inner edge** (one that faces another zone): the line between the zones follows the edge. While you drag, outlines show where the neighboring windows will go. On release every window snaps to the new sizes and the layout is saved, just like dragging the gap.
-- **Outer edge** (the screen side): there's no line to move, so the window goes back into its zone.
+Dragging the edge of a snapped window works with whole zones. Settings → Mouse → "Dragging a window edge" picks how (`edge_resize` in `tessel.ini`):
 
-Turn it off in Settings → Mouse ("Window edges resize their zone"), or with `zone_resize=0`, to resize snapped windows freely again.
+- **Snap** (default): the window grows or shrinks by whole zones. Drag an edge past the middle of the next zone and the window takes that zone too; pull it back short of the middle and it gives it back. So a two-zone window becomes one zone and the other way round. This works for every edge, including the screen side. While you drag, an outline shows the zone(s) the window will snap to; the layout itself doesn't change.
+- **Lines:** the zone line under the edge follows it, so the neighboring windows resize too. Outlines show where they'll go, and on release every window snaps to the new sizes and the layout is saved, just like dragging the gap. An outer (screen-side) edge has no line, so the window goes back into its zone.
+- **Off:** snapped windows resize freely, like any other window.
+
+Hold **Shift** while dragging an edge to use the other of Snap and Lines for that drag.
 
 ## New windows
 

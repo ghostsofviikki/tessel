@@ -21,9 +21,9 @@ enum Id {
     ID_CUSTOM = 200,       // + custom layout index
     ID_TEMPLATE = 500,     // + template index
     ID_EDIT = 700, ID_NEW, ID_SHOW, ID_COLOR,
-    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_EDGE, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC,
+    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC,
     ID_SEG_EDGE = 800,     // + option (groups of 10)
-    ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830,
+    ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830, ID_SEG_EDGES = 840,
     ID_LINK_INI = 900, ID_LINK_FOLDER,
     MENU_APPLY = 1, MENU_EDIT, MENU_DELETE,
 };
@@ -193,7 +193,7 @@ std::vector<Widget> Build() {
     section(L"Mouse");
     toggle(L"Drag + right-click snaps to zones", ID_T_DRAG, g_cfg.dragSnap);
     toggle(L"Drag the gap between windows to resize", ID_T_GAP, g_cfg.gapDrag);
-    toggle(L"Window edges resize their zone", ID_T_EDGE, g_cfg.zoneResize);
+    seg(L"Dragging a window edge", ID_SEG_EDGES, { L"Snap", L"Lines", L"Off" }, g_cfg.edgeResize == 1 ? 0 : g_cfg.edgeResize == 2 ? 1 : 2);
     // Zone snapping: how far the two/four-zone area reaches into the zones, plus its on/off switch.
     label(L"Zone snapping", 384 - 172);
     add(R(x + 384 - 168, y + 4, 28, 28), ID_AREA_DEC, W_BUTTON, L"−", g_cfg.snapArea);
@@ -395,7 +395,10 @@ void Click(int id) {
     else if (id == ID_T_NEWWIN) SetSetting(L"snap_new_windows", g_cfg.snapNew ? L"0" : L"1");
     else if (id == ID_T_DRAG) SetSetting(L"drag_snap", g_cfg.dragSnap ? L"0" : L"1");
     else if (id == ID_T_GAP) SetSetting(L"gap_drag", g_cfg.gapDrag ? L"0" : L"1");
-    else if (id == ID_T_EDGE) SetSetting(L"zone_resize", g_cfg.zoneResize ? L"0" : L"1");
+    else if (id >= ID_SEG_EDGES && id < ID_SEG_EDGES + 3) {
+        static const wchar_t* modes[] = { L"snap", L"line", L"off" };
+        SetSetting(L"edge_resize", modes[id - ID_SEG_EDGES]);
+    }
     else if (id == ID_T_AREA) SetSetting(L"snap_area", g_cfg.snapArea ? L"0" : L"1");
     else if (id == ID_AREA_DEC || id == ID_AREA_INC)
         SetSetting(L"snap_area_px", std::to_wstring(std::clamp(g_cfg.snapAreaPx + (id == ID_AREA_INC ? 5 : -5), 0, 100)));

@@ -225,6 +225,27 @@ int ComboAtPoint(const ComboGrid& g, POINT p, int reach) {
     return k >= 0 ? k : ZoneComboAt(g, p);
 }
 
+int SnapResize(const ComboGrid& g, int cur, const RECT& before, const RECT& after, int spacing) {
+    if (cur < 0 || cur >= (int)g.combos.size()) return cur;
+    const Combo& c = g.combos[cur];
+    int half = spacing / 2;  // visible frame edge <-> zone boundary (the middle of the gap)
+    // Index of the edge in e[lo..hi] nearest to pos.
+    auto nearest = [](const std::vector<int>& e, int lo, int hi, int pos) {
+        int best = lo;
+        for (int i = lo; i <= hi; ++i)
+            if (std::abs(e[i] - pos) < std::abs(e[best] - pos)) best = i;
+        return best;
+    };
+    int nx = (int)g.xs.size() - 1, ny = (int)g.ys.size() - 1;
+    Span x = c.x, y = c.y;
+    if (after.left != before.left) x.a = nearest(g.xs, 0, x.b, after.left - half);
+    if (after.right != before.right) x.b = nearest(g.xs, x.a + 1, nx, after.right + half) - 1;
+    if (after.top != before.top) y.a = nearest(g.ys, 0, y.b, after.top - half);
+    if (after.bottom != before.bottom) y.b = nearest(g.ys, y.a + 1, ny, after.bottom + half) - 1;
+    int k = FindCombo(g, x, y);
+    return k >= 0 ? k : cur;
+}
+
 int ZoneComboAt(const ComboGrid& g, POINT p) {
     int best = -1;
     long long bestArea = LLONG_MAX, bestDist = LLONG_MAX;

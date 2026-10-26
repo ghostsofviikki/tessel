@@ -125,6 +125,25 @@ int main() {
         CHECK(ComboAtPoint(singles, POINT{ 1681, 400 }, 41) >= 0);
     }
 
+    // Edge-resize snapping on a 2x2 at 50/50, gap 15 (zones end at 1433 / start at 1447; middle of the right column 2156).
+    {
+        RECT work{ 0, 0, 2880, 1704 };
+        ComboGrid g = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);
+        auto snap = [&](const std::string& from, RECT after) {
+            int cur = ByZones(g, from);
+            return Zones(g, SnapResize(g, cur, g.combos[cur].actual, after, 15));
+        };
+        RECT z0 = g.combos[ByZones(g, "0")].actual, top = g.combos[ByZones(g, "0,1")].actual;
+        CHECK(snap("0", RECT{ z0.left, z0.top, 2000, z0.bottom }) == "0");      // right edge short of the middle: stays
+        CHECK(snap("0", RECT{ z0.left, z0.top, 2300, z0.bottom }) == "0,1");    // past the middle: takes the next zone
+        CHECK(snap("0,1", RECT{ top.left, top.top, 2000, top.bottom }) == "0"); // two zones pulled back past the middle: one
+        CHECK(snap("0,1", RECT{ top.left, top.top, 2300, top.bottom }) == "0,1");
+        CHECK(snap("0", RECT{ z0.left, z0.top, z0.right, 1300 }) == "0,2");     // bottom edge down past the middle
+        CHECK(snap("0,1", RECT{ top.left, top.top, 2300, 1300 }) == "0,1,2,3"); // corner drag: both edges
+        CHECK(snap("0", RECT{ z0.left, z0.top, 600, z0.bottom }) == "0");       // can't shrink below one zone
+        CHECK(snap("0", RECT{ 300, z0.top, z0.right, z0.bottom }) == "0");      // outer edge pulled in: still one zone
+    }
+
     // Gap dragging: 2x2 at 50/50, gap 15 -> zone 0 ends at x 1433, zone 1 starts at 1447.
     {
         RECT work{ 0, 0, 2880, 1704 };

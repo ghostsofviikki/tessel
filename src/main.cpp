@@ -71,8 +71,9 @@ static const char* kDefaultIni =
     "snap_area_px=20\r\n"
     "; Drag the empty gap between snapped windows to resize them (moves that divider of the layout)\r\n"
     "gap_drag=1\r\n"
-    "; Resizing a snapped window by its edge resizes its zone (and its neighbours) instead\r\n"
-    "zone_resize=1\r\n"
+    "; Dragging a snapped window's edge: snap (grows/shrinks by whole zones, past half a zone takes it),\r\n"
+    "; line (moves the zone line, resizing the neighbours too), off (free resize). Shift swaps snap and line.\r\n"
+    "edge_resize=snap\r\n"
     "; Briefly highlight the target rectangle\r\n"
     "overlay=1\r\n"
     "overlay_ms=200\r\n"
@@ -140,7 +141,10 @@ static void LoadConfig() {
     c.dragSnap = GetPrivateProfileIntW(L"tessel", L"drag_snap", 1, g_iniPath.c_str()) != 0;
     c.snapArea = GetPrivateProfileIntW(L"tessel", L"snap_area", 1, g_iniPath.c_str()) != 0;
     c.gapDrag = GetPrivateProfileIntW(L"tessel", L"gap_drag", 1, g_iniPath.c_str()) != 0;
-    c.zoneResize = GetPrivateProfileIntW(L"tessel", L"zone_resize", 1, g_iniPath.c_str()) != 0;
+    std::wstring edge = Lower(Trim(IniStr(L"edge_resize", L"")));
+    if (edge.empty())  // older setting: zone_resize=0 meant free resizing
+        edge = GetPrivateProfileIntW(L"tessel", L"zone_resize", 1, g_iniPath.c_str()) ? L"snap" : L"off";
+    c.edgeResize = edge == L"off" ? 0 : edge == L"line" ? 2 : 1;
     c.snapAreaPx = std::clamp((int)GetPrivateProfileIntW(L"tessel", L"snap_area_px", 20, g_iniPath.c_str()), 0, 200);
     g_cfg = c;
 }

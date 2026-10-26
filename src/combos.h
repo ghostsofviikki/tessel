@@ -43,4 +43,9 @@ int ZoneComboAt(const ComboGrid& g, POINT p);
 // as one combination. In a gap that's both zones, at a corner all four. Falls back to the zone
 // under (or nearest) the point when the picked zones don't form a valid combination.
 int ComboAtPoint(const ComboGrid& g, POINT p, int reach);
+// Edge resize snapping: the window was in combination cur with visible frame before, and has been
+// resized to after. Each edge that moved snaps to the nearest zone boundary (so past the middle of
+// a zone it takes that zone, short of it it gives it back); edges that didn't move stay. Returns
+// cur when the result isn't a valid combination (e.g. wider than max_span).
+int SnapResize(const ComboGrid& g, int cur, const RECT& before, const RECT& after, int spacing);
 double IoU(const RECT& a, const RECT& b);
