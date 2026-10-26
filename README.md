@@ -69,7 +69,7 @@ When windows are snapped side by side, press in the empty gap between them and d
 - **Horizontal gap:** up or down.
 - **Where four zones meet:** any direction, moving both lines at once.
 
-When the pointer is over a gap you can drag, a faint bar in your zone color appears there; it turns solid while you drag. During the drag, outlines in your zone color show where every affected window will go, and they follow the pointer from wherever you grabbed the line. The windows themselves resize once, when you let go. Resizing them live made the pointer stutter and showed half-drawn windows, because every app redraws at its own speed. Letting go resizes the windows and saves the new position into the layout, the same as moving a divider in the editor, so Win+Arrow, new windows and the editor all use the new sizes. Esc or a right-click during the drag puts everything back.
+When the pointer is over a gap you can drag, a faint bar in your zone color appears there; it turns solid while you drag and follows the pointer from wherever you grabbed the line. Every affected window's new edge is right at the bar. The windows themselves resize once, when you let go. Resizing them live made the pointer stutter and showed half-drawn windows, because every app redraws at its own speed. Letting go resizes the windows and saves the new position into the layout, the same as moving a divider in the editor, so Win+Arrow, new windows and the editor all use the new sizes. Esc or a right-click during the drag puts everything back.
 
 Rules:
 - **A window beside the gap:** at least one side must be a snapped window; the other side can be another snapped window or an empty zone. With no snapped window next to the gap, there's no bar.
@@ -84,7 +84,7 @@ Turn it off in Settings → Mouse, or with `gap_drag=0`.
 Dragging the edge of a snapped window works with whole zones. Settings → Mouse → "Dragging a window edge" picks how (`edge_resize` in `tessel.ini`):
 
 - **Snap** (default): the window grows or shrinks by whole zones. Drag an edge past the middle of the next zone and the window takes that zone too; pull it back short of the middle and it gives it back. So a two-zone window becomes one zone and the other way round. This works for every edge, including the screen side. While you drag, an outline shows the zone(s) the window will snap to; the layout itself doesn't change.
-- **Lines:** the zone line under the edge follows it, so the neighboring windows resize too. Outlines show where they'll go, and on release every window snaps to the new sizes and the layout is saved, just like dragging the gap. An outer (screen-side) edge has no line, so the window goes back into its zone.
+- **Lines:** the zone line under the edge follows it, so the neighboring windows resize too. The bar shows where the line will be, and on release every window snaps to the new sizes and the layout is saved, just like dragging the gap. An outer (screen-side) edge has no line, so the window goes back into its zone.
 - **Off:** snapped windows resize freely, like any other window.
 
 Hold **Shift** while dragging an edge to use the other of Snap and Lines for that drag.

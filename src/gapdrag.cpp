@@ -50,6 +50,9 @@ HANDLE s_moverReady;
 HINSTANCE s_inst;
 HWND s_bars[2];                // owned by the worker
 std::vector<HWND> s_edges;     // owned by the worker, created as needed (4 per outline)
+struct Placed { bool on = false; RECT r{}; };
+std::vector<Placed> s_edgeAt;  // where each edge piece is now (worker only)
+Placed s_barAt[2];
 BYTE s_barAlpha[2] = { 0, 0 };
 
 void Submit(Frame f) {
@@ -102,17 +105,26 @@ void TakeFrame() {
         edges.push_back(RECT{ r.left, r.top + e, r.left + e, r.bottom - e }); // left
         edges.push_back(RECT{ r.right - e, r.top + e, r.right, r.bottom - e });// right
     }
-    while (s_edges.size() < edges.size()) s_edges.push_back(MakeSolid(kDragAlpha));
-    // Everything moves in one step, so outlines and bar never drift apart.
-    HDWP dwp = BeginDeferWindowPos((int)s_edges.size() + 2);
+    while (s_edges.size() < edges.size()) {
+        s_edges.push_back(MakeSolid(kDragAlpha));
+        s_edgeAt.push_back(Placed{});
+    }
+    // Everything moves in one step, so outlines and bar never drift apart; pieces that are already
+    // where they should be are left out of the batch.
+    std::vector<Placed> want;
+    for (size_t i = 0; i < s_edges.size(); ++i) want.push_back(i < edges.size() ? Placed{ true, edges[i] } : Placed{});
+    for (int i = 0; i < 2; ++i) want.push_back(f.barOn[i] ? Placed{ true, f.bars[i] } : Placed{});
+    HDWP dwp = BeginDeferWindowPos((int)want.size());
     const UINT show = SWP_NOACTIVATE | SWP_SHOWWINDOW, hide = SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
-    auto place = [&](HWND w, bool on, const RECT& r) {
-        if (!dwp) return;
-        if (on) dwp = DeferWindowPos(dwp, w, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, show);
-        else if (IsWindowVisible(w)) dwp = DeferWindowPos(dwp, w, nullptr, 0, 0, 0, 0, hide);
-    };
-    for (size_t i = 0; i < s_edges.size(); ++i) place(s_edges[i], i < edges.size(), i < edges.size() ? edges[i] : RECT{});
-    for (int i = 0; i < 2; ++i) place(s_bars[i], f.barOn[i], f.bars[i]);
+    for (size_t i = 0; i < want.size() && dwp; ++i) {
+        HWND w = i < s_edges.size() ? s_edges[i] : s_bars[i - s_edges.size()];
+        Placed& at = i < s_edges.size() ? s_edgeAt[i] : s_barAt[i - s_edges.size()];
+        const Placed& p = want[i];
+        if (p.on == at.on && (!p.on || EqualRect(&p.r, &at.r))) continue;
+        if (p.on) dwp = DeferWindowPos(dwp, w, HWND_TOPMOST, p.r.left, p.r.top, p.r.right - p.r.left, p.r.bottom - p.r.top, show);
+        else dwp = DeferWindowPos(dwp, w, nullptr, 0, 0, 0, 0, hide);
+        at = p;
+    }
     if (dwp) EndDeferWindowPos(dwp);
 }
 
@@ -322,13 +334,6 @@ std::vector<Placement> LayoutFor(size_t mon, const GridInfo& grid, const std::ve
 
 std::vector<Placement> Layout() { return LayoutFor(s_drag.mon, s_grid, s_drag.wins); }
 
-std::vector<RECT> Outlines(const std::vector<Placement>& places) {
-    std::vector<RECT> out;
-    for (auto& p : places) out.push_back(p.r);
-    return out;
-}
-
-std::vector<RECT> Outlines() { return Outlines(Layout()); }
 
 // One resize per window, one after another, on this thread (see Finish). Excluded apps and
 // windows Tessel can't move (elevated) are skipped.
@@ -370,15 +375,14 @@ bool Begin(POINT p) {
     return true;
 }
 
-// Only the outlines and the bar follow the pointer; the windows stay put until release.
+// Only the bar follows the pointer; the windows stay put until release. Every affected window's
+// new edge is right at the bar, so it alone shows the result, and each extra piece moved per step
+// (outlines took 4 per window) costs the compositor time the pointer waits on.
 void Move(POINT p) {
     if (!s_active) return;
     s_grid = s_drag.grid;
     MoveDivider(s_grid, s_drag.hit, g_mons[s_drag.mon].work, POINT{ p.x - s_offset.x, p.y - s_offset.y });
-    Frame f;
-    f.outlines = Outlines();
-    f.edge = std::max(3, g_mons[s_drag.mon].spacing / 3);  // scales with the gap, so with DPI too
-    ShowBars(s_drag.mon, s_grid, s_drag.hit, kDragAlpha, std::move(f));
+    ShowBars(s_drag.mon, s_grid, s_drag.hit, kDragAlpha);
 }
 
 void Finish(bool cancel) {
@@ -473,10 +477,7 @@ void CALLBACK LocationProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG child, D
     GapHit moved;
     GridInfo g = ResizedGrid(now, moved);
     if (!moved.col && !moved.row) { HideBars(); return; }
-    Frame f;
-    f.outlines = Outlines(LayoutFor(s_er.mon, g, s_er.wins, s_er.w));  // the window itself resizes on its own
-    f.edge = std::max(3, g_mons[s_er.mon].spacing / 3);
-    ShowBars(s_er.mon, g, moved, kDragAlpha, std::move(f));
+    ShowBars(s_er.mon, g, moved, kDragAlpha);  // the bar alone, as in a gap drag
 }
 
 void StopEdgeResize() {
