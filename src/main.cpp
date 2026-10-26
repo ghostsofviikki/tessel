@@ -783,7 +783,7 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         DragSnapTest((HWND)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) }, (wp >> 31) & 1);
         return 0;
     case WM_APP_GAP_TEST:
-        return GapDragTest((int)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) }) ? 1 : 0;
+        return GapDragTest((int)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) });
     case WM_APP_FSCHANGE:
     case WM_DISPLAYCHANGE:
         SetTimer(w, TIMER_RELOAD, 400, nullptr);  // debounce bursts of writes
