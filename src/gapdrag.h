@@ -9,6 +9,7 @@ void GapDragInit(HINSTANCE inst);
 void GapDragShutdown();
 bool GapDragActive();
 void GapDragCancel();  // Esc: puts the windows and the layout back
-// Test entry without real mouse input. phase 0 = press at p, 1 = move to p, 2 = release, 3 = cancel.
-// Returns whether a gap drag is (or was, for phase 0) under way.
+// Test entry without real mouse input. phase 0 = press at p, 1 = move to p, 2 = release, 3 = cancel,
+// 4 = hover at p (returns whether the faint bar shows), 5 = whether any bar is visible.
+// Otherwise returns whether a gap drag is (or was, for phase 0) under way.
 bool GapDragTest(int phase, POINT p);
