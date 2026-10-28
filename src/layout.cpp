@@ -317,18 +317,26 @@ static void MonitorIds(const std::wstring& device, std::string& name, std::strin
     }
 }
 
+// The instance names the connector, so a monitor without an entry of its own (a new monitor on a
+// port another one used before) falls back to the layout of the monitor last seen on that port.
 static const AppliedLayout* FindApplied(const LayoutDB& db, const MonCtx& m, const std::string& vd) {
     const AppliedLayout* sameInstance = nullptr;
     const AppliedLayout* sameName = nullptr;
+    const AppliedLayout* samePort = nullptr;
     for (auto& a : db.applied) {
-        if (a.monitor.empty() || a.monitor != m.name) continue;
-        if (!m.instance.empty() && a.instance == m.instance) {
+        if (a.monitor.empty()) continue;
+        bool instance = !m.instance.empty() && a.instance == m.instance;
+        if (a.monitor != m.name) {
+            if (instance && (!samePort || (a.virtualDesktop == vd && samePort->virtualDesktop != vd))) samePort = &a;
+            continue;
+        }
+        if (instance) {
             if (a.virtualDesktop == vd) return &a;
             if (!sameInstance) sameInstance = &a;
         }
         if (!sameName) sameName = &a;
     }
-    return sameInstance ? sameInstance : sameName;
+    return sameInstance ? sameInstance : sameName ? sameName : samePort;
 }
 
 static BOOL CALLBACK EnumProc(HMONITOR h, HDC, LPRECT, LPARAM lp) {
