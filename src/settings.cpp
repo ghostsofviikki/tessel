@@ -515,7 +515,7 @@ void ShowSettings() {
         WNDCLASSW wc{};
         wc.lpfnWndProc = Proc;
         wc.hInstance = g_inst;
-        wc.lpszClassName = L"Tessel.Settings";
+        wc.lpszClassName = L"Tes.Settings";
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         RegisterClassW(&wc);
         registered = true;
@@ -524,7 +524,7 @@ void ShowSettings() {
     s_scroll = 0;
     const MonCtx* m = Mon();
     RECT area = m ? m->work : RECT{ 0, 0, 1280, 800 };
-    s_wnd = CreateWindowExW(0, L"Tessel.Settings", L"Tessel Settings", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+    s_wnd = CreateWindowExW(0, L"Tes.Settings", L"Tes Settings", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                             area.left + 40, area.top + 40, 400, 300, nullptr, nullptr, g_inst, nullptr);
     if (!s_wnd) return;
     ApplyTheme();

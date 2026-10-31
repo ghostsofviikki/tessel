@@ -1,12 +1,12 @@
-# Tessel
+# Tes
 
 A small tray app for zone snapping on Windows. **Win+Arrow** moves a window through zone *combinations* (single zones, pairs, and 2x2 blocks), not just one zone at a time, and drag + right-click snaps with the mouse. It started as a lighter replacement for PowerToys FancyZones, uses the same layout file format, and doesn't need PowerToys installed. See [PLAN.md](PLAN.md) for the original design.
 
 ## Layouts folder
 
-Layouts are stored in `%LOCALAPPDATA%\Tessel\layouts` (`custom-layouts.json`, `applied-layouts.json`).
-- **First run:** Tessel copies in any existing FancyZones layouts, once. After that it never touches PowerToys' folder, so you can uninstall PowerToys.
-- **Sharing with FancyZones:** set `layouts_dir` in `tessel.ini` to `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones` to keep using the same files as FancyZones.
+Layouts are stored in `%LOCALAPPDATA%\Tes\layouts` (`custom-layouts.json`, `applied-layouts.json`).
+- **First run:** Tes copies in any existing FancyZones layouts, once. After that it never touches PowerToys' folder, so you can uninstall PowerToys.
+- **Sharing with FancyZones:** set `layouts_dir` in `tes.ini` to `%LOCALAPPDATA%\Microsoft\PowerToys\FancyZones` to keep using the same files as FancyZones.
 
 ## Keys
 
@@ -26,7 +26,7 @@ T+B     [0,1]   [0,1,2,3]     [2,3]
 B        [1]      [1,3]        [3]
 ```
 
-If the foreground window isn't snappable, the keys go to Windows' normal Snap. That covers tool windows, windows that can't be resized, fullscreen windows, excluded apps, elevated windows (unless Tessel itself runs elevated), and windows on a monitor with no layout.
+If the foreground window isn't snappable, the keys go to Windows' normal Snap. That covers tool windows, windows that can't be resized, fullscreen windows, excluded apps, elevated windows (unless Tes itself runs elevated), and windows on a monitor with no layout.
 
 ## Changing layouts and the gap
 
@@ -47,7 +47,7 @@ Each zone shows its size in pixels and percent while you edit.
 - If only sizes or the gap changed, each window keeps the same zones.
 - If rows or columns were added or removed, each window goes to the zones closest to where it was.
 
-Maximized and minimized windows are left alone. Turn this off with `reflow_windows=0` in `tessel.ini`.
+Maximized and minimized windows are left alone. Turn this off with `reflow_windows=0` in `tes.ini`.
 
 ## Snapping with the mouse
 
@@ -81,7 +81,7 @@ Turn it off in Settings → Mouse, or with `gap_drag=0`.
 
 ## Resizing a snapped window by its edge
 
-Dragging the edge of a snapped window works with whole zones. Settings → Mouse → "Dragging a window edge" picks how (`edge_resize` in `tessel.ini`):
+Dragging the edge of a snapped window works with whole zones. Settings → Mouse → "Dragging a window edge" picks how (`edge_resize` in `tes.ini`):
 
 - **Snap** (default): the window grows or shrinks by whole zones. Drag an edge past the middle of the next zone and the window takes that zone too; pull it back short of the middle and it gives it back. So a two-zone window becomes one zone and the other way round. This works for every edge, including the screen side. While you drag, an outline shows the zone(s) the window will snap to; the layout itself doesn't change.
 - **Lines:** the zone line under the edge follows it, so the neighboring windows resize too. The bar shows where the line will be, and on release every window snaps to the new sizes and the layout is saved, just like dragging the gap. An outer (screen-side) edge has no line, so the window goes back into its zone.
@@ -91,11 +91,11 @@ Hold **Shift** while dragging an edge to use the other of Snap and Lines for tha
 
 ## New windows
 
-When a window opens, Tessel moves it into the grid about a quarter of a second later, after the app has placed it:
+When a window opens, Tes moves it into the grid about a quarter of a second later, after the app has placed it:
 - **The app's last zone:** if the app was last in a zone or combination on that monitor's current layout, the new window goes back there. Snapping with Win+Arrow and dragging a window into a zone with the mouse both count.
 - **Closest fit:** otherwise it goes to the zone or combination closest to the window's own size and position.
 
-Dialogs, maximized windows, tool windows and excluded apps are left alone, and each window is adjusted only once, so moving it afterwards sticks. Both behaviors can be turned off in Settings (`snap_new_windows`, `remember_app_zones`). The per-app history is kept in `%LOCALAPPDATA%\Tessel\history.ini`.
+Dialogs, maximized windows, tool windows and excluded apps are left alone, and each window is adjusted only once, so moving it afterwards sticks. Both behaviors can be turned off in Settings (`snap_new_windows`, `remember_app_zones`). The per-app history is kept in `%LOCALAPPDATA%\Tes\history.ini`.
 
 ## Settings
 
@@ -118,7 +118,7 @@ Left-click the tray icon, or right-click it and choose **Settings**. The tray me
 
 The window follows the Windows light/dark theme. The tray icon is black on a light taskbar and white on a dark one.
 
-Changes are saved to the layout files in the layouts folder (above). The first save keeps the original files as `*.tessel-backup` in the same folder. If a layout is used on several monitors, changing its gap changes it on all of them. Adding or removing a row or column turns merged cells back into a plain grid. Free-form (canvas) layouts imported from FancyZones can be switched to, but only grid layouts can be edited here.
+Changes are saved to the layout files in the layouts folder (above). The first save keeps the original files as `*.tes-backup` in the same folder. If a layout is used on several monitors, changing its gap changes it on all of them. Adding or removing a row or column turns merged cells back into a plain grid. Free-form (canvas) layouts imported from FancyZones can be switched to, but only grid layouts can be edited here.
 
 ## Build
 
@@ -126,20 +126,20 @@ Changes are saved to the layout files in the layouts folder (above). The first s
 build.cmd
 ```
 
-`build.cmd` creates `bin\tessel.exe` (about 530 KB, no runtime needed) and runs the unit tests. Use `build.cmd debug` for a debug build.
+`build.cmd` creates `bin\tes.exe` (about 530 KB, no runtime needed) and runs the unit tests. Use `build.cmd debug` for a debug build.
 
 ## Use
 
-1. **If PowerToys is installed, don't run FancyZones alongside Tessel.** Turn FancyZones off in PowerToys, or uninstall PowerToys. Both handle Win+Arrow and window drags, and whichever started last gets the keys first.
-2. Run `bin\tessel.exe`. Click its tray icon to open Settings.
-3. To edit layouts, use the built-in editor (below). Tessel also reloads automatically when the layout files change on disk.
+1. **If PowerToys is installed, don't run FancyZones alongside Tes.** Turn FancyZones off in PowerToys, or uninstall PowerToys. Both handle Win+Arrow and window drags, and whichever started last gets the keys first.
+2. Run `bin\tes.exe`. Click its tray icon to open Settings.
+3. To edit layouts, use the built-in editor (below). Tes also reloads automatically when the layout files change on disk.
 
-Settings are in `bin\tessel.ini`, which is created on first run and reloaded when saved. They cover edge behavior, the largest combination size (`max_span`), the Win+Alt jump, the overlay, and excluded apps.
+Settings are in `bin\tes.ini`, which is created on first run and reloaded when saved. They cover edge behavior, the largest combination size (`max_span`), the Win+Alt jump, the overlay, and excluded apps.
 
-`tessel.exe --dump` writes `bin\tessel-dump.txt` with each monitor's matched layout, zone rectangles, and combinations.
+`tes.exe --dump` writes `bin\tes-dump.txt` with each monitor's matched layout, zone rectangles, and combinations.
 
 ## Limits
 
 - Supported layout types: custom grid, custom canvas, and the `columns` / `rows` templates. Other templates (`grid`, `priority-grid`, `focus`) fall back to Windows Snap.
-- Elevated windows (Task Manager, admin terminals) can only be moved if Tessel runs elevated.
+- Elevated windows (Task Manager, admin terminals) can only be moved if Tes runs elevated.
 - No mouse drag snapping. That's milestone 5 in the plan.

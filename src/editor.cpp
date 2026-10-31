@@ -404,7 +404,7 @@ void OpenEditor(HINSTANCE inst, const EditorRequest& req, std::function<void(con
         WNDCLASSW wc{};
         wc.lpfnWndProc = EditorProc;
         wc.hInstance = inst;
-        wc.lpszClassName = L"Tessel.Editor";
+        wc.lpszClassName = L"Tes.Editor";
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         RegisterClassW(&wc);
         registered = true;
@@ -414,7 +414,7 @@ void OpenEditor(HINSTANCE inst, const EditorRequest& req, std::function<void(con
     const RECT& r = req.mon.work;
     s_w = r.right - r.left;
     s_h = r.bottom - r.top;
-    s_wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"Tessel.Editor", L"Tessel layout editor", WS_POPUP,
+    s_wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"Tes.Editor", L"Tes layout editor", WS_POPUP,
                             r.left, r.top, s_w, s_h, nullptr, nullptr, inst, nullptr);
     if (!s_wnd) return;
     s_scale = GetDpiForWindow(s_wnd) / 96.0;

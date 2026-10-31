@@ -26,13 +26,13 @@ static bool ReadJson(const std::wstring& path, JVal& v, std::string& err) {
     return true;
 }
 
-// The very first write keeps a copy of the original file next to it (*.tessel-backup).
+// The very first write keeps a copy of the original file next to it (*.tes-backup).
 static bool WriteJson(const std::wstring& path, const JVal& v, std::string& err) {
-    CopyFileW(path.c_str(), (path + L".tessel-backup").c_str(), TRUE);
+    CopyFileW(path.c_str(), (path + L".tes-backup").c_str(), TRUE);
     std::string text;
     JWrite(v, text);
     text += '\n';
-    std::wstring tmp = path + L".tessel-tmp";
+    std::wstring tmp = path + L".tes-tmp";
     HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { err = "could not write layout file"; return false; }
     DWORD n = 0;

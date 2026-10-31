@@ -1,4 +1,4 @@
-# Tessel — a tiny FancyZones replacement with multi-zone Win+Arrow cycling
+# Tes — a tiny FancyZones replacement with multi-zone Win+Arrow cycling
 
 ## 1. What FancyZones does today (studied)
 
@@ -56,23 +56,23 @@ Example: a window in zone 0, press Win+Right → top half (0+2) → zone 2. Pres
 The LDN2416 (2x3) has 5x3 = 15 states: 6 single zones, 4 horizontal pairs, 3 vertical pairs, and 2 squares of 4 zones.
 
 **Rules:**
-- **Finding the current state:** Tessel doesn't trust stored state. On every keypress it finds the combination that best matches the window's current rectangle (by overlap). So it keeps working if you moved the window with the mouse. A per-window hint (`SetProp`) only breaks ties.
+- **Finding the current state:** Tes doesn't trust stored state. On every keypress it finds the combination that best matches the window's current rectangle (by overlap). So it keeps working if you moved the window with the mouse. A per-window hint (`SetProp`) only breaks ties.
 - **Window not snapped:** the first press snaps it to the single zone under the window's center.
 - **At an edge** (configurable):
   - Left/Right: go to the next monitor's first or last column (default), wrap around, or stop.
   - Up at the top: maximize. Down at the bottom: pass through to Windows (minimize).
 - **Optional Win+Alt+Arrow:** jump a whole cell (zone 0 → zone 2) in one press, skipping the pair in between. Win+Ctrl+Arrow is not used because Windows uses it to switch virtual desktops.
 - **Settings:** max span per axis (default 2; set 3 to also allow a full row on the 2x3), and which spans are allowed.
-- **Merged cells and canvas layouts:** Tessel builds a grid from every distinct zone edge. It only offers rectangles that are exactly a union of whole zones. This works for grid layouts with merged cells and for canvas layouts with no overlaps.
+- **Merged cells and canvas layouts:** Tes builds a grid from every distinct zone edge. It only offers rectangles that are exactly a union of whole zones. This works for grid layouts with merged cells and for canvas layouts with no overlaps.
 - Win+Shift+Arrow (move to another monitor) is left to Windows.
 
 ## 3. The program
 
 - **Language:** C++20, plain Win32, no framework. The target is an exe of about 200 KB that uses about 3 MB of RAM, has a tray icon, and runs no services.
-- **Layouts:** Tessel reads FancyZones' JSON files (`custom-layouts.json`, `applied-layouts.json`) directly. So you can keep using the FancyZones editor to design layouts: open PowerToys briefly, edit, close it. Tessel watches the folder and reloads when files change.
+- **Layouts:** Tes reads FancyZones' JSON files (`custom-layouts.json`, `applied-layouts.json`) directly. So you can keep using the FancyZones editor to design layouts: open PowerToys briefly, edit, close it. Tes watches the folder and reloads when files change.
 - **Monitors:** each entry in `applied-layouts` is matched to a real monitor by `monitor` + `monitor-instance` (for example `SDC419D` + `4&2ac30c55&0&UID8388688`), using `EnumDisplayDevices` device IDs and the current virtual desktop GUID.
-- **Zone rectangles:** Tessel copies FancyZones' grid and spacing math so rectangles match exactly. Your laptop layout uses spacing 21 px. Note that `zone-count` in `applied-layouts` is stale for custom layouts and is ignored.
-- **Settings:** `tessel.ini` next to the exe sets edge behavior, max span, Win+Alt jump, excluded apps, overlay flash, and autostart.
+- **Zone rectangles:** Tes copies FancyZones' grid and spacing math so rectangles match exactly. Your laptop layout uses spacing 21 px. Note that `zone-count` in `applied-layouts` is stale for custom layouts and is ignored.
+- **Settings:** `tes.ini` next to the exe sets edge behavior, max span, Win+Alt jump, excluded apps, overlay flash, and autostart.
 - **You must not run both.** Turn PowerToys off, or at least FancyZones' Override Windows Snap, because both install the same keyboard hook.
 
 **Source files:**
@@ -80,7 +80,7 @@ The LDN2416 (2x3) has 5x3 = 15 states: 6 single zones, 4 horizontal pairs, 3 ver
 ```
 src/main.cpp        tray icon, message loop, single-instance mutex
 src/hook.cpp        WH_KEYBOARD_LL, Win+Arrow capture, Start-menu suppression
-src/config.cpp      FancyZones JSON + tessel.ini loading, folder watcher
+src/config.cpp      FancyZones JSON + tes.ini loading, folder watcher
 src/monitors.cpp    monitor enum, device-ID matching, work areas, DPI
 src/layout.cpp      zones -> pixel rects (FancyZones-compatible math)
 src/combos.cpp      edge grid, valid combinations, half-step navigation (pure, unit-tested)
@@ -99,7 +99,7 @@ tests/combos_test.cpp
 1. **Toolchain and skeleton.** Tray app, keyboard hook that catches Win+Arrow, no Start-menu flash, clean exit.
 2. **Layouts and monitors.** Load your JSON and match both monitors. A `--dump` command prints each zone's rectangle; check them against what FancyZones produces.
 3. **Core feature.** Build combinations, half-step navigation, and placement. Unit tests on your two real layouts.
-4. **Polish.** Overlay flash, cross-monitor edges, `tessel.ini`, folder watching, exclusions, autostart.
+4. **Polish.** Overlay flash, cross-monitor edges, `tes.ini`, folder watching, exclusions, autostart.
 5. **Optional: mouse drag snapping.** Shift-drag overlay, Ctrl or middle-click for multiple zones, two zones when hovering a shared edge. Without this step, closing PowerToys also removes mouse snapping. This is the largest piece of work (overlay window, `EVENT_SYSTEM_MOVESIZESTART/END`, mouse hook).
 
 ## 5. Testing

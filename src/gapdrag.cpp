@@ -26,7 +26,7 @@ struct Grab {
 };
 
 // ---------- preview thread ----------
-// While dragging, only Tessel's own small windows move: outlines show where each window will go,
+// While dragging, only Tes's own small windows move: outlines show where each window will go,
 // plus the divider bar. Resizing other apps live holds the window manager's lock for milliseconds
 // per window (which stalls the pointer for everyone) and shows half-painted frames, so the real
 // windows are resized once, on release. Each outline is four thin edge windows: moving and resizing
@@ -77,7 +77,7 @@ LRESULT CALLBACK SolidProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 HWND MakeSolid(BYTE alpha) {
-    HWND w = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Tessel.GapSolid", L"",
+    HWND w = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Tes.GapSolid", L"",
                              WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, s_inst, nullptr);
     SetLayeredWindowAttributes(w, 0, alpha, LWA_ALPHA);
     return w;
@@ -132,7 +132,7 @@ DWORD WINAPI MoverThread(LPVOID) {
     WNDCLASSW sc{};
     sc.lpfnWndProc = SolidProc;
     sc.hInstance = s_inst;
-    sc.lpszClassName = L"Tessel.GapSolid";
+    sc.lpszClassName = L"Tes.GapSolid";
     RegisterClassW(&sc);
     for (HWND& b : s_bars) b = MakeSolid(kDragAlpha);
     SetEvent(s_moverReady);
@@ -185,7 +185,7 @@ BOOL CALLBACK CollectProc(HWND w, LPARAM lp) {
     GetWindowThreadProcessId(w, &pid);
     BOOL cloaked = FALSE;
     DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-    // Tessel's own bars and outlines, and click-through overlays, don't hide anything you can click.
+    // Tes's own bars and outlines, and click-through overlays, don't hide anything you can click.
     if (cloaked || pid == GetCurrentProcessId() || (GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TRANSPARENT)) return TRUE;
     RECT v = VisualRect(w), on;
     if (!IntersectRect(&on, &v, &c->m->work)) return TRUE;
@@ -336,7 +336,7 @@ std::vector<Placement> Layout() { return LayoutFor(s_drag.mon, s_grid, s_drag.wi
 
 
 // One resize per window, one after another, on this thread (see Finish). Excluded apps and
-// windows Tessel can't move (elevated) are skipped.
+// windows Tes can't move (elevated) are skipped.
 void PlaceAll(const std::vector<Placement>& places) {
     for (auto& p : places)
         if (IsWindow(p.w) && IsSnappable(p.w, g_cfg.excluded)) PlaceWindow(p.w, p.r);
@@ -393,7 +393,7 @@ void Finish(bool cancel) {
     // One resize per window, one after another, here: then the layout save finds every window
     // already in its new zone and doesn't move it again. (Two resizes racing each other, from
     // the worker and from the save, left some apps drawing their content offset in the frame.)
-    // Excluded apps and windows Tessel can't move (elevated) are checked here, not in the mouse hook.
+    // Excluded apps and windows Tes can't move (elevated) are checked here, not in the mouse hook.
     if (changed) PlaceAll(Layout());
     size_t mon = s_drag.mon;
     GridInfo grid = s_grid;
@@ -553,7 +553,7 @@ void GapDragInit(HINSTANCE inst) {
     WNDCLASSW mc{};
     mc.lpfnWndProc = MsgProc;
     mc.hInstance = inst;
-    mc.lpszClassName = L"Tessel.GapDragMsg";
+    mc.lpszClassName = L"Tes.GapDragMsg";
     RegisterClassW(&mc);
     s_msg = CreateWindowExW(0, mc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
     s_moverReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);

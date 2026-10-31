@@ -13,10 +13,10 @@ std::wstring FancyZonesDir() {
     return dir;
 }
 
-std::wstring TesselLayoutsDir() {
+std::wstring TesLayoutsDir() {
     wchar_t* p = nullptr;
     std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) dir = std::wstring(p) + L"\\Tessel\\layouts";
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) dir = std::wstring(p) + L"\\Tes\\layouts";
     CoTaskMemFree(p);
     if (dir.empty() || GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES) return dir;
     // First run: start from the user's FancyZones layouts, if there are any. Only once, so a later

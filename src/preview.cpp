@@ -134,7 +134,7 @@ void ShowZonePreview(HINSTANCE inst, const std::vector<MonCtx>& mons, COLORREF c
         WNDCLASSW wc{};
         wc.lpfnWndProc = Proc;
         wc.hInstance = inst;
-        wc.lpszClassName = L"Tessel.ZonePreview";
+        wc.lpszClassName = L"Tes.ZonePreview";
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         RegisterClassW(&wc);
         registered = true;
@@ -146,7 +146,7 @@ void ShowZonePreview(HINSTANCE inst, const std::vector<MonCtx>& mons, COLORREF c
     HWND focus = nullptr;
     for (auto& m : mons) {
         const RECT& r = m.work;
-        HWND w = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"Tessel.ZonePreview", L"Tessel zones", WS_POPUP,
+        HWND w = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"Tes.ZonePreview", L"Tes zones", WS_POPUP,
                                  r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
         if (!w) continue;
         SetWindowLongPtrW(w, GWLP_USERDATA, (LONG_PTR)new View{ m, color, m.h == active });

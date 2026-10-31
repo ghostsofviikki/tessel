@@ -1,2 +1,2 @@
-# Build output, plus the personal tessel.ini and dumps that live next to the exe
+# Build output, plus the personal tes.ini and dumps that live next to the exe
 bin/

@@ -1,4 +1,4 @@
-// Tessel — zone snapping with Win+Arrow half steps through zone combinations.
+// Tes — zone snapping with Win+Arrow half steps through zone combinations.
 #include "app.h"
 #include "dragsnap.h"
 #include "editor.h"
@@ -46,8 +46,8 @@ static HICON g_icon;
 // ---------- config ----------
 
 static const char* kDefaultIni =
-    "; Tessel settings. Saved changes are picked up automatically.\r\n"
-    "[tessel]\r\n"
+    "; Tes settings. Saved changes are picked up automatically.\r\n"
+    "[tes]\r\n"
     "; Win+Arrow snapping on (1) or off (0)\r\n"
     "enabled=1\r\n"
     "; What Win+Left/Right does at the edge of a monitor: monitor (hop to the next monitor), wrap, stop\r\n"
@@ -83,14 +83,14 @@ static const char* kDefaultIni =
     "; Apps to ignore, ';'-separated, matched as part of the exe name (e.g. notepad;game.exe)\r\n"
     "excluded=\r\n"
     "; Folder with applied-layouts.json / custom-layouts.json (FancyZones format).\r\n"
-    "; Empty = %LOCALAPPDATA%\\Tessel\\layouts. Set it to PowerToys' FancyZones folder to share layouts with FancyZones.\r\n"
+    "; Empty = %LOCALAPPDATA%\\Tes\\layouts. Set it to PowerToys' FancyZones folder to share layouts with FancyZones.\r\n"
     "layouts_dir=\r\n"
     "; Opens the layout editor on the monitor under the mouse. Modifiers win/ctrl/alt/shift + a key (letter, digit, `, f1-f12).\r\n"
     "editor_hotkey=win+shift+z\r\n";
 
 static std::wstring IniStr(const wchar_t* key, const wchar_t* def) {
     wchar_t buf[2048];
-    GetPrivateProfileStringW(L"tessel", key, def, buf, 2048, g_iniPath.c_str());
+    GetPrivateProfileStringW(L"tes", key, def, buf, 2048, g_iniPath.c_str());
     return buf;
 }
 
@@ -114,15 +114,15 @@ static void LoadConfig() {
         }
     }
     Config c;
-    c.enabled = GetPrivateProfileIntW(L"tessel", L"enabled", 1, g_iniPath.c_str()) != 0;
+    c.enabled = GetPrivateProfileIntW(L"tes", L"enabled", 1, g_iniPath.c_str()) != 0;
     c.edgeH =Lower(IniStr(L"edge_horizontal", L"monitor"));
     c.upAtTop = Lower(IniStr(L"up_at_top", L"maximize"));
     c.downAtBottom = Lower(IniStr(L"down_at_bottom", L"minimize"));
-    c.maxSpan = std::max(1, (int)GetPrivateProfileIntW(L"tessel", L"max_span", 2, g_iniPath.c_str()));
-    c.altJump = GetPrivateProfileIntW(L"tessel", L"alt_jump", 1, g_iniPath.c_str()) != 0;
-    c.overlay = GetPrivateProfileIntW(L"tessel", L"overlay", 1, g_iniPath.c_str()) != 0;
-    c.overlayMs = GetPrivateProfileIntW(L"tessel", L"overlay_ms", 200, g_iniPath.c_str());
-    c.overlayAlpha = std::min(255, std::max(10, (int)GetPrivateProfileIntW(L"tessel", L"overlay_alpha", 90, g_iniPath.c_str())));
+    c.maxSpan = std::max(1, (int)GetPrivateProfileIntW(L"tes", L"max_span", 2, g_iniPath.c_str()));
+    c.altJump = GetPrivateProfileIntW(L"tes", L"alt_jump", 1, g_iniPath.c_str()) != 0;
+    c.overlay = GetPrivateProfileIntW(L"tes", L"overlay", 1, g_iniPath.c_str()) != 0;
+    c.overlayMs = GetPrivateProfileIntW(L"tes", L"overlay_ms", 200, g_iniPath.c_str());
+    c.overlayAlpha = std::min(255, std::max(10, (int)GetPrivateProfileIntW(L"tes", L"overlay_alpha", 90, g_iniPath.c_str())));
     std::wstring col = IniStr(L"overlay_color", L"#0078D7");
     if (col.size() == 7 && col[0] == L'#') {
         unsigned v = wcstoul(col.c_str() + 1, nullptr, 16);
@@ -133,19 +133,19 @@ static void LoadConfig() {
     while (std::getline(ex, item, L';'))
         if (!Trim(item).empty()) c.excluded.push_back(Trim(item));
     c.layoutsDir = Trim(IniStr(L"layouts_dir", L""));
-    if (c.layoutsDir.empty()) c.layoutsDir = TesselLayoutsDir();
+    if (c.layoutsDir.empty()) c.layoutsDir = TesLayoutsDir();
     c.editorHotkey = Lower(Trim(IniStr(L"editor_hotkey", L"win+shift+z")));
-    c.reflow = GetPrivateProfileIntW(L"tessel", L"reflow_windows", 1, g_iniPath.c_str()) != 0;
-    c.snapNew = GetPrivateProfileIntW(L"tessel", L"snap_new_windows", 1, g_iniPath.c_str()) != 0;
-    c.rememberZones = GetPrivateProfileIntW(L"tessel", L"remember_app_zones", 1, g_iniPath.c_str()) != 0;
-    c.dragSnap = GetPrivateProfileIntW(L"tessel", L"drag_snap", 1, g_iniPath.c_str()) != 0;
-    c.snapArea = GetPrivateProfileIntW(L"tessel", L"snap_area", 1, g_iniPath.c_str()) != 0;
-    c.gapDrag = GetPrivateProfileIntW(L"tessel", L"gap_drag", 1, g_iniPath.c_str()) != 0;
+    c.reflow = GetPrivateProfileIntW(L"tes", L"reflow_windows", 1, g_iniPath.c_str()) != 0;
+    c.snapNew = GetPrivateProfileIntW(L"tes", L"snap_new_windows", 1, g_iniPath.c_str()) != 0;
+    c.rememberZones = GetPrivateProfileIntW(L"tes", L"remember_app_zones", 1, g_iniPath.c_str()) != 0;
+    c.dragSnap = GetPrivateProfileIntW(L"tes", L"drag_snap", 1, g_iniPath.c_str()) != 0;
+    c.snapArea = GetPrivateProfileIntW(L"tes", L"snap_area", 1, g_iniPath.c_str()) != 0;
+    c.gapDrag = GetPrivateProfileIntW(L"tes", L"gap_drag", 1, g_iniPath.c_str()) != 0;
     std::wstring edge = Lower(Trim(IniStr(L"edge_resize", L"")));
     if (edge.empty())  // older setting: zone_resize=0 meant free resizing
-        edge = GetPrivateProfileIntW(L"tessel", L"zone_resize", 1, g_iniPath.c_str()) ? L"snap" : L"off";
+        edge = GetPrivateProfileIntW(L"tes", L"zone_resize", 1, g_iniPath.c_str()) ? L"snap" : L"off";
     c.edgeResize = edge == L"off" ? 0 : edge == L"line" ? 2 : 1;
-    c.snapAreaPx = std::clamp((int)GetPrivateProfileIntW(L"tessel", L"snap_area_px", 20, g_iniPath.c_str()), 0, 200);
+    c.snapAreaPx = std::clamp((int)GetPrivateProfileIntW(L"tes", L"snap_area_px", 20, g_iniPath.c_str()), 0, 200);
     g_cfg = c;
 }
 
@@ -192,7 +192,7 @@ static void UpdateTray(DWORD msg) {
     nid.hIcon = g_icon;
     int ok = 0;
     for (auto& m : g_mons) ok += m.ok;
-    std::wstring tip = !g_cfg.enabled ? L"Tessel (snapping off)" : L"Tessel - " + std::to_wstring(ok) + L" of " + std::to_wstring(g_mons.size()) + L" monitors zoned";
+    std::wstring tip = !g_cfg.enabled ? L"Tes (snapping off)" : L"Tes - " + std::to_wstring(ok) + L" of " + std::to_wstring(g_mons.size()) + L" monitors zoned";
     wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(msg, &nid);
 }
@@ -208,7 +208,7 @@ static std::wstring ExePath() {
 bool AutostartEnabled() {
     wchar_t buf[MAX_PATH * 2];
     DWORD size = sizeof(buf);
-    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Tessel", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS;
+    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Tes", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS;
 }
 
 void SetAutostart(bool on) {
@@ -216,9 +216,9 @@ void SetAutostart(bool on) {
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
     if (on) {
         std::wstring v = L"\"" + ExePath() + L"\"";
-        RegSetValueExW(k, L"Tessel", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+        RegSetValueExW(k, L"Tes", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
     } else {
-        RegDeleteValueW(k, L"Tessel");
+        RegDeleteValueW(k, L"Tes");
     }
     RegCloseKey(k);
 }
@@ -246,7 +246,7 @@ void Reload() {
 }
 
 void SetSetting(const wchar_t* key, const std::wstring& value) {
-    WritePrivateProfileStringW(L"tessel", key, value.c_str(), g_iniPath.c_str());
+    WritePrivateProfileStringW(L"tes", key, value.c_str(), g_iniPath.c_str());
     Reload();
 }
 
@@ -261,7 +261,7 @@ std::wstring Widen(const std::string& s) {
 void SaveZoneColor(COLORREF c) {
     wchar_t v[16];
     swprintf_s(v, L"#%02X%02X%02X", GetRValue(c), GetGValue(c), GetBValue(c));
-    WritePrivateProfileStringW(L"tessel", L"overlay_color", v, g_iniPath.c_str());
+    WritePrivateProfileStringW(L"tes", L"overlay_color", v, g_iniPath.c_str());
     g_cfg.overlayColor = c;
 }
 
@@ -274,7 +274,7 @@ const CustomLayout* AppliedCustom(const MonCtx& m) {
 
 static std::string FreshLayoutName() {
     for (int n = (int)g_db.custom.size() + 1;; ++n) {
-        std::string name = "Tessel layout " + std::to_string(n);
+        std::string name = "Tes layout " + std::to_string(n);
         bool taken = false;
         for (auto& l : g_db.custom) taken |= l.name == name;
         if (!taken) return name;
@@ -290,8 +290,8 @@ void OpenEditorFor(size_t mi, bool fresh) {
     req.color = g_cfg.overlayColor;
     const CustomLayout* cur = fresh ? nullptr : AppliedCustom(m);
     if (cur && !cur->isGrid) {
-        MessageBoxW(nullptr, L"This monitor uses a free-form (canvas) layout, which Tessel can't edit.\nPick a grid layout or a template in Tessel settings instead.",
-                    L"Tessel", MB_ICONINFORMATION);
+        MessageBoxW(nullptr, L"This monitor uses a free-form (canvas) layout, which Tes can't edit.\nPick a grid layout or a template in Tes settings instead.",
+                    L"Tes", MB_ICONINFORMATION);
         return;
     }
     if (cur) {
@@ -312,7 +312,7 @@ void OpenEditorFor(size_t mi, bool fresh) {
         if (r.color != g_cfg.overlayColor) SaveZoneColor(r.color);
         std::string uuid = r.uuid, err;
         if (!SaveGridLayout(g_cfg.layoutsDir, r.mon, vd, uuid, r.name, r.grid, r.spacing, err))
-            MessageBoxW(nullptr, (L"Could not save the layout: " + Widen(err)).c_str(), L"Tessel", MB_ICONERROR);
+            MessageBoxW(nullptr, (L"Could not save the layout: " + Widen(err)).c_str(), L"Tes", MB_ICONERROR);
         Reload();
     });
 }
@@ -321,7 +321,7 @@ void ApplyLayoutFor(size_t mi, size_t li) {
     if (mi >= g_mons.size() || li >= g_db.custom.size()) return;
     std::string err;
     if (!ApplyCustomLayout(g_cfg.layoutsDir, g_mons[mi], g_vd, g_db.custom[li].uuid, err))
-        MessageBoxW(nullptr, (L"Could not apply the layout: " + Widen(err)).c_str(), L"Tessel", MB_ICONERROR);
+        MessageBoxW(nullptr, (L"Could not apply the layout: " + Widen(err)).c_str(), L"Tes", MB_ICONERROR);
     Reload();
 }
 
@@ -331,7 +331,7 @@ void SaveLayoutGrid(size_t mi, const GridInfo& g) {
     if (!cur || !cur->isGrid) return;
     std::string uuid = cur->uuid, err;
     if (!SaveGridLayout(g_cfg.layoutsDir, g_mons[mi], g_vd, uuid, cur->name, g, g_mons[mi].spacing, err))
-        MessageBoxW(nullptr, (L"Could not save the layout: " + Widen(err)).c_str(), L"Tessel", MB_ICONERROR);
+        MessageBoxW(nullptr, (L"Could not save the layout: " + Widen(err)).c_str(), L"Tes", MB_ICONERROR);
     Reload();
 }
 
@@ -355,17 +355,17 @@ void ApplyTemplateFor(size_t mi, size_t ti) {
     const MonCtx& m = g_mons[mi];
     std::string uuid, err;
     if (!SaveGridLayout(g_cfg.layoutsDir, m, g_vd, uuid, name, t.grid, m.ok ? m.spacing : 16, err))
-        MessageBoxW(nullptr, (L"Could not apply the layout: " + Widen(err)).c_str(), L"Tessel", MB_ICONERROR);
+        MessageBoxW(nullptr, (L"Could not apply the layout: " + Widen(err)).c_str(), L"Tes", MB_ICONERROR);
     Reload();
 }
 
 void DeleteLayout(size_t li, HWND owner) {
     if (li >= g_db.custom.size()) return;
     std::wstring name = Widen(g_db.custom[li].name);
-    if (MessageBoxW(owner, (L"Delete the layout \"" + name + L"\"?").c_str(), L"Tessel", MB_ICONQUESTION | MB_OKCANCEL) != IDOK) return;
+    if (MessageBoxW(owner, (L"Delete the layout \"" + name + L"\"?").c_str(), L"Tes", MB_ICONQUESTION | MB_OKCANCEL) != IDOK) return;
     std::string err;
     if (!DeleteCustomLayout(g_cfg.layoutsDir, g_db.custom[li].uuid, err))
-        MessageBoxW(owner, (L"Could not delete \"" + name + L"\": " + Widen(err) + L".").c_str(), L"Tessel", MB_ICONINFORMATION);
+        MessageBoxW(owner, (L"Could not delete \"" + name + L"\": " + Widen(err) + L".").c_str(), L"Tes", MB_ICONINFORMATION);
     Reload();
 }
 
@@ -431,15 +431,15 @@ static void Flash(const RECT& r) {
 
 // ---------- snapping ----------
 
-static const wchar_t* kPropCombo = L"Tessel.Combo";
-static const wchar_t* kPropMon = L"Tessel.Monitor";
+static const wchar_t* kPropCombo = L"Tes.Combo";
+static const wchar_t* kPropMon = L"Tes.Monitor";
 
 static INT_PTR PackCombo(const Combo& c) {
     return (INT_PTR)((c.x.a & 0x7F) | (c.x.b & 0x7F) << 7 | (c.y.a & 0x7F) << 14 | (c.y.b & 0x7F) << 21 | 1 << 28);
 }
 
 // ---------- per-app zone history ----------
-// history.ini in %LOCALAPPDATA%\Tessel: exe name = monitor|instance|layout uuid|zone ids
+// history.ini in %LOCALAPPDATA%\Tes: exe name = monitor|instance|layout uuid|zone ids
 
 static std::wstring g_historyPath;
 static std::map<std::wstring, std::wstring> g_historyCache;  // skips rewriting unchanged entries
@@ -629,7 +629,7 @@ static void Reflow(const std::vector<SnappedWindow>& before, const std::vector<M
 
 // ---------- new windows ----------
 
-static const wchar_t* kPropSeen = L"Tessel.Seen";
+static const wchar_t* kPropSeen = L"Tes.Seen";
 static constexpr UINT kNewWindowDelayMs = 250;  // let the app finish placing itself first
 
 static void HandleNewWindow(HWND w) {
@@ -718,7 +718,7 @@ static std::string DumpText() {
     std::ostringstream o;
     std::string dir;
     for (wchar_t c : g_cfg.layoutsDir) dir += (char)c;
-    o << "Tessel zone dump\r\nlayouts: " << dir << "\r\n";
+    o << "Tes zone dump\r\nlayouts: " << dir << "\r\n";
     if (!g_dbError.empty()) o << "error: " << g_dbError << "\r\n";
     o << "virtual desktop: " << g_vd << "\r\ncustom layouts: " << g_db.custom.size() << ", applied entries: " << g_db.applied.size() << "\r\n";
     o << "elevated: " << (IsSelfElevated() ? "yes" : "no") << ", max_span: " << g_cfg.maxSpan << "\r\n\r\n";
@@ -741,7 +741,7 @@ static std::string DumpText() {
 }
 
 static std::wstring WriteDump() {
-    std::wstring path = g_exeDir + L"\\tessel-dump.txt";
+    std::wstring path = g_exeDir + L"\\tes-dump.txt";
     std::string text = DumpText();
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f != INVALID_HANDLE_VALUE) {
@@ -853,10 +853,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     std::wstring exe = ExePath();
     g_exeDir = exe.substr(0, exe.find_last_of(L'\\'));
-    g_iniPath = g_exeDir + L"\\tessel.ini";
+    g_iniPath = g_exeDir + L"\\tes.ini";
     // Kept out of the watched exe folder: it changes on every snap.
     if (wchar_t* local = nullptr; SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        std::wstring dir = std::wstring(local) + L"\\Tessel";
+        std::wstring dir = std::wstring(local) + L"\\Tes";
         CreateDirectoryW(dir.c_str(), nullptr);
         g_historyPath = dir + L"\\history.ini";
         CoTaskMemFree(local);
@@ -875,9 +875,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         return 0;
     }
 
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\Tessel.SingleInstance");
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\Tes.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        MessageBoxW(nullptr, L"Tessel is already running (see the tray).", L"Tessel", MB_ICONINFORMATION);
+        MessageBoxW(nullptr, L"Tes is already running (see the tray).", L"Tes", MB_ICONINFORMATION);
         return 0;
     }
 
@@ -886,17 +886,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = WndProc;
     wc.hInstance = inst;
-    wc.lpszClassName = L"Tessel.Main";
+    wc.lpszClassName = L"Tes.Main";
     RegisterClassW(&wc);
     WNDCLASSW oc{};
     oc.lpfnWndProc = OverlayProc;
     oc.hInstance = inst;
-    oc.lpszClassName = L"Tessel.Overlay";
+    oc.lpszClassName = L"Tes.Overlay";
     oc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&oc);
 
     WM_TASKBARCREATED = RegisterWindowMessageW(L"TaskbarCreated");
-    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"Tessel", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"Tes", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     g_overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                                 oc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     UpdateTray(NIM_ADD);
@@ -904,7 +904,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
 
     g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardProc, inst, 0);
     if (!g_hook) {
-        MessageBoxW(nullptr, L"Could not install the keyboard hook.", L"Tessel", MB_ICONERROR);
+        MessageBoxW(nullptr, L"Could not install the keyboard hook.", L"Tes", MB_ICONERROR);
         return 1;
     }
     CloseHandle(CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr));

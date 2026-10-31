@@ -196,10 +196,10 @@ int main() {
     {
         wchar_t tmp[MAX_PATH];
         GetTempPathW(MAX_PATH, tmp);
-        std::wstring dir = std::wstring(tmp) + L"tessel-store-test";
+        std::wstring dir = std::wstring(tmp) + L"tes-store-test";
         CreateDirectoryW(dir.c_str(), nullptr);
-        DeleteFileW((dir + L"\\custom-layouts.json.tessel-backup").c_str());
-        DeleteFileW((dir + L"\\applied-layouts.json.tessel-backup").c_str());
+        DeleteFileW((dir + L"\\custom-layouts.json.tes-backup").c_str());
+        DeleteFileW((dir + L"\\applied-layouts.json.tes-backup").c_str());
         auto put = [&](const wchar_t* name, const char* text) {
             HANDLE f = CreateFileW((dir + L"\\" + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
             DWORD n;
@@ -229,7 +229,7 @@ int main() {
         CHECK(db.custom.size() == 1 && db.custom[0].grid.cols == 3 && db.custom[0].grid.colPct[1] == 4000);
         CHECK(db.applied.size() == 1 && db.applied[0].spacing == 8 && db.applied[0].showSpacing && db.applied[0].zoneCount == 6);
         CHECK(db.applied[0].instance == m.instance);
-        CHECK(GetFileAttributesW((dir + L"\\custom-layouts.json.tessel-backup").c_str()) != INVALID_FILE_ATTRIBUTES);
+        CHECK(GetFileAttributesW((dir + L"\\custom-layouts.json.tes-backup").c_str()) != INVALID_FILE_ATTRIBUTES);
 
         // Gap 0 turns spacing off but keeps the last gap stored.
         CHECK(SaveGridLayout(dir, m, vd, uuid, "Custom layout 1", g, 0, err));
@@ -237,7 +237,7 @@ int main() {
 
         // New layout on another virtual desktop gets its own uuid and applied entry.
         std::string fresh;
-        CHECK(SaveGridLayout(dir, m, "{00000000-0000-0000-0000-000000000001}", fresh, "Tessel layout 2", EvenGrid(2, 2), 16, err));
+        CHECK(SaveGridLayout(dir, m, "{00000000-0000-0000-0000-000000000001}", fresh, "Tes layout 2", EvenGrid(2, 2), 16, err));
         CHECK(!fresh.empty() && fresh != uuid);
         CHECK(LoadLayoutDB(dir, db, err) && db.custom.size() == 2 && db.applied.size() == 2);
 

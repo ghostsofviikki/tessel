@@ -94,7 +94,7 @@ DWORD WINAPI OverlayThread(LPVOID) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = OverlayProc;
     wc.hInstance = s_inst;
-    wc.lpszClassName = L"Tessel.DragZones";
+    wc.lpszClassName = L"Tes.DragZones";
     RegisterClassW(&wc);
     // Click-through, never activated: the drag keeps going underneath.
     s_overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,

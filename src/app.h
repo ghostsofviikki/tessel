@@ -39,7 +39,7 @@ void OpenEditorFor(size_t mon, bool fresh);
 void ApplyLayoutFor(size_t mon, size_t layout);
 void ApplyTemplateFor(size_t mon, size_t tmpl);
 void DeleteLayout(size_t layout, HWND owner);
-// Writes one tessel.ini value and reloads.
+// Writes one tes.ini value and reloads.
 void SetSetting(const wchar_t* key, const std::wstring& value);
 void SaveZoneColor(COLORREF c);
 bool AutostartEnabled();
