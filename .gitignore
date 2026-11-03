@@ -1,2 +1,6 @@
 # Build output, plus the personal tes.ini and dumps that live next to the exe
 bin/
+installer/dist/
+.wix/
+# stray file created by an old "> nul" redirect; reserved name, git cannot add it
+/nul

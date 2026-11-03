@@ -1,5 +1,6 @@
 // Tes — zone snapping with Win+Arrow half steps through zone combinations.
 #include "app.h"
+#include "crash.h"
 #include "dragsnap.h"
 #include "editor.h"
 #include "gapdrag.h"
@@ -27,8 +28,8 @@ static constexpr UINT WM_APP_DRAG_TEST = WM_APP + 5;    // test entry: wParam = 
 static constexpr UINT WM_APP_GAP_TEST = WM_APP + 6;     // test entry: wParam = x | y << 16, lParam = phase; returns 1 if active
 static constexpr UINT WM_APP_RESIZE_TEST = WM_APP + 7;  // test entry: wParam = 0 start / 1 end of an edge resize, lParam = HWND
 static constexpr UINT_PTR TIMER_RELOAD = 1, TIMER_OVERLAY = 2;
-enum { ID_SETTINGS = 100, ID_EXIT };
-static constexpr int HOTKEY_EDITOR = 1;
+enum { ID_SETTINGS = 100, ID_ORGANIZE, ID_EXIT };
+static constexpr int HOTKEY_EDITOR = 1, HOTKEY_ORGANIZE = 2;
 
 HINSTANCE g_inst;
 static HWND g_hwnd, g_overlay;
@@ -69,7 +70,8 @@ static const char* kDefaultIni =
     "; Zone snapping: the area that snaps to two zones (gap) or four (corner) reaches this many px into the zones\r\n"
     "snap_area=1\r\n"
     "snap_area_px=20\r\n"
-    "; Drag the empty gap between snapped windows to resize them (moves that divider of the layout)\r\n"
+    "; Drag the gap (or the seam, when spacing is off) between snapped windows to resize them;\r\n"
+    "; moves that divider of the layout\r\n"
     "gap_drag=1\r\n"
     "; Dragging a snapped window's edge: snap (grows/shrinks by whole zones, past half a zone takes it),\r\n"
     "; line (moves the zone line, resizing the neighbours too), off (free resize). Shift swaps snap and line.\r\n"
@@ -86,7 +88,9 @@ static const char* kDefaultIni =
     "; Empty = %LOCALAPPDATA%\\Tes\\layouts. Set it to PowerToys' FancyZones folder to share layouts with FancyZones.\r\n"
     "layouts_dir=\r\n"
     "; Opens the layout editor on the monitor under the mouse. Modifiers win/ctrl/alt/shift + a key (letter, digit, `, f1-f12).\r\n"
-    "editor_hotkey=win+shift+z\r\n";
+    "editor_hotkey=win+shift+z\r\n"
+    "; One press puts every open window into the zones of its monitor\r\n"
+    "organize_hotkey=win+shift+o\r\n";
 
 static std::wstring IniStr(const wchar_t* key, const wchar_t* def) {
     wchar_t buf[2048];
@@ -135,6 +139,7 @@ static void LoadConfig() {
     c.layoutsDir = Trim(IniStr(L"layouts_dir", L""));
     if (c.layoutsDir.empty()) c.layoutsDir = TesLayoutsDir();
     c.editorHotkey = Lower(Trim(IniStr(L"editor_hotkey", L"win+shift+z")));
+    c.organizeHotkey = Lower(Trim(IniStr(L"organize_hotkey", L"win+shift+o")));
     c.reflow = GetPrivateProfileIntW(L"tes", L"reflow_windows", 1, g_iniPath.c_str()) != 0;
     c.snapNew = GetPrivateProfileIntW(L"tes", L"snap_new_windows", 1, g_iniPath.c_str()) != 0;
     c.rememberZones = GetPrivateProfileIntW(L"tes", L"remember_app_zones", 1, g_iniPath.c_str()) != 0;
@@ -179,6 +184,16 @@ static void RegisterEditorHotkey() {
     if (!g_cfg.editorHotkey.empty() && ParseHotkey(g_cfg.editorHotkey, mods, vk)) RegisterHotKey(g_hwnd, HOTKEY_EDITOR, mods, vk);
 }
 
+static std::wstring g_organizeRegistered;
+
+static void RegisterOrganizeHotkey() {
+    if (g_organizeRegistered == g_cfg.organizeHotkey) return;
+    UnregisterHotKey(g_hwnd, HOTKEY_ORGANIZE);
+    g_organizeRegistered = g_cfg.organizeHotkey;
+    UINT mods, vk;
+    if (!g_cfg.organizeHotkey.empty() && ParseHotkey(g_cfg.organizeHotkey, mods, vk)) RegisterHotKey(g_hwnd, HOTKEY_ORGANIZE, mods, vk);
+}
+
 // ---------- tray ----------
 
 static void UpdateTray(DWORD msg) {
@@ -211,16 +226,39 @@ bool AutostartEnabled() {
     return RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Tes", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS;
 }
 
-void SetAutostart(bool on) {
+// The exe can be renamed or moved after the setting was saved; Windows then quietly starts
+// nothing at logon. When the saved target is gone, point the value at this exe again.
+static void HealAutostart() {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Tes", RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) return;
+    std::wstring stored = buf;
+    if (stored.size() >= 2 && stored.front() == L'"' && stored.back() == L'"') stored = stored.substr(1, stored.size() - 2);
+    if (stored == ExePath()) return;
+    if (GetFileAttributesW(stored.c_str()) != INVALID_FILE_ATTRIBUTES) return;  // a copy somewhere else, on purpose
     HKEY k;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
+    std::wstring v = L"\"" + ExePath() + L"\"";
+    RegSetValueExW(k, L"Tes", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(k);
+}
+
+void SetAutostart(bool on) {
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) {
+        MessageBoxW(nullptr, L"Tes could not open the Windows startup key to save the setting.", L"Tes", MB_ICONERROR);
+        return;
+    }
+    LSTATUS r;
     if (on) {
         std::wstring v = L"\"" + ExePath() + L"\"";
-        RegSetValueExW(k, L"Tes", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+        r = RegSetValueExW(k, L"Tes", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
     } else {
-        RegDeleteValueW(k, L"Tes");
+        r = RegDeleteValueW(k, L"Tes");
+        if (r == ERROR_FILE_NOT_FOUND) r = ERROR_SUCCESS;
     }
     RegCloseKey(k);
+    if (r != ERROR_SUCCESS) MessageBoxW(nullptr, L"Tes could not save the Start with Windows setting.", L"Tes", MB_ICONERROR);
 }
 
 // ---------- state ----------
@@ -230,6 +268,7 @@ static std::vector<SnappedWindow> CaptureSnapped();
 static void Reflow(const std::vector<SnappedWindow>& before, const std::vector<MonCtx>& oldMons);
 
 void Reload() {
+    GapDragReload();  // a display change can reorder or remove monitors: drop cached indices
     std::vector<MonCtx> oldMons = g_mons;
     std::vector<SnappedWindow> snapped = g_cfg.reflow ? CaptureSnapped() : std::vector<SnappedWindow>{};
     LoadConfig();
@@ -241,8 +280,12 @@ void Reload() {
     if (g_hwnd) {
         UpdateTray(NIM_MODIFY);
         RegisterEditorHotkey();
+        RegisterOrganizeHotkey();
         SettingsRefresh();
     }
+    int ok = 0;
+    for (auto& m : g_mons) ok += m.ok;
+    CrashLog(L"reload: %zu monitors, %d zoned%s", g_mons.size(), ok, g_dbError.empty() ? L"" : L", layout db error");
 }
 
 void SetSetting(const wchar_t* key, const std::wstring& value) {
@@ -658,12 +701,65 @@ static void HandleNewWindow(HWND w) {
     MarkSnapped(w, *m, c);
 }
 
+// ---------- organize every window ----------
+
+struct OrganizeWindow { HWND w; size_t mon; };
+
+static BOOL CALLBACK OrganizeProc(HWND w, LPARAM lp) {
+    auto* out = (std::vector<OrganizeWindow>*)lp;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId()) return TRUE;                    // Tes's own windows
+    if (!IsSnappable(w, g_cfg.excluded) || IsZoomed(w)) return TRUE;  // hidden, minimized, dialogs, maximized, excluded...
+    HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+    for (size_t i = 0; i < g_mons.size(); ++i) {
+        if (g_mons[i].h != h || !g_mons[i].ok) continue;
+        out->push_back(OrganizeWindow{ w, i });
+        break;
+    }
+    return TRUE;
+}
+
+// One press: every open window on a monitor with a layout goes into a zone or combination of its
+// own. Windows already in one stay; the rest are placed best fit by AssignToGrid. Windows with no
+// combination left (more windows than zones) are left where they are.
+void OrganizeAll() {
+    std::string vd = CurrentVirtualDesktop();
+    if (vd != g_vd) {  // the virtual desktop changed since the last reload
+        g_vd = vd;
+        g_mons = BuildMonitors(g_db, vd, g_cfg.maxSpan);
+    }
+    std::vector<OrganizeWindow> wins;
+    EnumWindows(OrganizeProc, (LPARAM)&wins);
+    for (size_t mi = 0; mi < g_mons.size(); ++mi) {
+        if (!g_mons[mi].ok || g_mons[mi].grid.combos.empty()) continue;
+        std::vector<WindowTarget> targets;
+        std::vector<size_t> index;
+        for (size_t i = 0; i < wins.size(); ++i) {
+            if (wins[i].mon != mi) continue;
+            targets.push_back(WindowTarget{ VisualRect(wins[i].w), CurrentCombo(wins[i].w, g_mons[mi]) });
+            index.push_back(i);
+        }
+        if (targets.empty()) continue;
+        std::vector<int> plan = AssignToGrid(g_mons[mi].grid, targets);
+        for (size_t j = 0; j < plan.size(); ++j) {
+            if (plan[j] < 0) continue;
+            const Combo& c = g_mons[mi].grid.combos[plan[j]];
+            if (targets[j].keep == plan[j] && EqualRect(&targets[j].rect, &c.actual)) continue;  // already there
+            HWND w = wins[index[j]].w;
+            PlaceWindow(w, c.actual);
+            MarkSnapped(w, g_mons[mi], c);
+        }
+    }
+}
+
 static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LONG child, DWORD, DWORD) {
     if (!w || obj != OBJID_WINDOW || child != CHILDID_SELF || GetAncestor(w, GA_ROOT) != w) return;
     if (ev == EVENT_SYSTEM_MOVESIZESTART) {
         // Only the one that applies, so a resize doesn't carry the drag-snap mouse hook around
-        // (and a move doesn't carry the resize tracking).
-        if (PointerOnEdge(w)) GapResizeStart(w);
+        // (and a move doesn't carry the resize tracking). A maximized window can't be edge-resized,
+        // and its title bar sits right at the screen edge, so a grab there is always a move.
+        if (!IsZoomed(w) && PointerOnEdge(w)) GapResizeStart(w);
         else if (g_cfg.enabled) DragSnapStart(w);
         return;
     }
@@ -774,6 +870,7 @@ static DWORD WINAPI WatchThread(LPVOID) {
 static void ShowMenu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | MF_DEFAULT, ID_SETTINGS, L"Settings");
+    AppendMenuW(menu, MF_STRING, ID_ORGANIZE, L"Organize all windows");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, ID_EXIT, L"Exit");
     POINT p;
@@ -802,8 +899,11 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_GAP_TEST:
         return GapDragTest((int)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) });
     case WM_APP_FSCHANGE:
-    case WM_DISPLAYCHANGE:
         SetTimer(w, TIMER_RELOAD, 400, nullptr);  // debounce bursts of writes
+        return 0;
+    case WM_DISPLAYCHANGE:
+        GapDragReload();  // a monitor may be gone: don't keep a drag alive with a stale index
+        SetTimer(w, TIMER_RELOAD, 400, nullptr);
         return 0;
     case WM_SETTINGCHANGE:
         if (wp == SPI_SETWORKAREA) SetTimer(w, TIMER_RELOAD, 400, nullptr);
@@ -824,11 +924,17 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_HOTKEY:
         if (wp == HOTKEY_EDITOR && g_cfg.enabled) OpenEditorFor(MonitorUnderCursor(), false);
+        else if (wp == HOTKEY_ORGANIZE) OrganizeAll();
         return 0;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case ID_SETTINGS: ShowSettings(); break;
-        case ID_EXIT: DestroyWindow(w); break;
+        case ID_ORGANIZE: OrganizeAll(); break;
+        case ID_EXIT:
+            CrashMarkIntentionalExit();
+            CrashLog(L"exit: tray menu (intentional)");
+            DestroyWindow(w);
+            break;
         }
         return 0;
     case WM_DESTROY: {
@@ -862,9 +968,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         CoTaskMemFree(local);
     }
 
+    CrashInit();
+    CrashLog(L"start: pid=%lu exe=%s autostart=%s", (unsigned long)GetCurrentProcessId(), exe.c_str(),
+             AutostartEnabled() ? L"on" : L"off");
+
     if (wcsstr(cmd, L"--dump")) {
         Reload();
         std::wstring path = WriteDump();
+        CrashLog(L"dump: %s", path.c_str());
         std::string text = DumpText();
         HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
         if (!out || out == INVALID_HANDLE_VALUE) {
@@ -881,6 +992,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         return 0;
     }
 
+    CrashClearIntentionalExit();  // Tes was started on purpose; the "quit" mark no longer applies
     Reload();
 
     WNDCLASSW wc{};
@@ -901,9 +1013,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
                                 oc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     UpdateTray(NIM_ADD);
     RegisterEditorHotkey();
+    RegisterOrganizeHotkey();
+    HealAutostart();  // a moved folder would otherwise leave Windows starting nothing
 
     g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardProc, inst, 0);
     if (!g_hook) {
+        CrashLog(L"fatal: could not install the keyboard hook");
         MessageBoxW(nullptr, L"Could not install the keyboard hook.", L"Tes", MB_ICONERROR);
         return 1;
     }
@@ -924,6 +1039,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    CrashLog(L"exit: message loop ended");
     UnhookWindowsHookEx(g_hook);
     GapDragShutdown();
     if (mutex) CloseHandle(mutex);

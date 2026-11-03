@@ -176,6 +176,37 @@ int MatchCombo(const ComboGrid& g, const RECT& r, double* iou) {
     return best;
 }
 
+std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows) {
+    std::vector<int> out(windows.size(), -1);
+    if (g.combos.empty()) return out;
+    std::vector<char> used(g.combos.size(), 0);
+    std::vector<size_t> todo;
+    for (size_t i = 0; i < windows.size(); ++i) {
+        int k = windows[i].keep;
+        if (k >= 0 && k < (int)g.combos.size() && !used[k]) {  // already snapped: leave it there
+            used[k] = 1;
+            out[i] = k;
+        } else {
+            todo.push_back(i);
+        }
+    }
+    // Biggest first: it finds a combination of its size before the small ones take the singles.
+    std::stable_sort(todo.begin(), todo.end(), [&](size_t a, size_t b) { return Area(windows[a].rect) > Area(windows[b].rect); });
+    for (size_t i : todo) {
+        int best = -1;
+        double bestIoU = -1;
+        for (int k = 0; k < (int)g.combos.size(); ++k) {
+            if (used[k]) continue;
+            double v = IoU(g.combos[k].actual, windows[i].rect);
+            if (v > bestIoU) { bestIoU = v; best = k; }
+        }
+        if (best < 0) continue;  // no combination left: this window stays where it is
+        used[best] = 1;
+        out[i] = best;
+    }
+    return out;
+}
+
 int MapCombo(const ComboGrid& from, int idx, const ComboGrid& to) {
     if (to.combos.empty()) return -1;
     const Combo& c = from.combos[idx];

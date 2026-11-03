@@ -62,8 +62,9 @@ std::vector<Zone> LayoutZones(const CustomLayout& l, RECT area, int spacing);
 
 // Gap dragging: the dividers of a grid layout that a point in a gap sits on.
 struct GapHit { int col = 0, row = 0; };  // column / row boundary index (1..n-1), 0 = none
-// Only the gap itself counts (between the two zones' rects), never a zone.
-GapHit HitGap(const GridInfo& g, RECT work, int spacing, POINT p);
+// The gap itself counts, plus `band` px into each zone when the layout has no gap (spacing 0), so
+// flush windows can still be resized. With a gap, a band smaller than spacing / 2 is ignored.
+GapHit HitGap(const GridInfo& g, RECT work, int spacing, POINT p, int band);
 // Moves the hit dividers to p, keeping every row and column at least minPct (of 10000).
 void MoveDivider(GridInfo& g, GapHit hit, RECT work, POINT p, int minPct = 500);
 // The gap strip of one divider, for drawing it while dragging.

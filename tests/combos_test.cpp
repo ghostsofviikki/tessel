@@ -150,7 +150,7 @@ int main() {
         GridInfo g = EvenGrid(2, 2);
         auto zones = GridZones(g, work, 15);
         CHECK(zones[0].actual.right == 1433 && zones[1].actual.left == 1447);
-        auto hit = [&](const GridInfo& gi, int x, int y) { GapHit h = HitGap(gi, work, 15, POINT{ x, y }); return std::to_string(h.col) + "," + std::to_string(h.row); };
+        auto hit = [&](const GridInfo& gi, int x, int y) { GapHit h = HitGap(gi, work, 15, POINT{ x, y }, 7); return std::to_string(h.col) + "," + std::to_string(h.row); };
         CHECK(hit(g, 1440, 400) == "1,0");   // vertical gap
         CHECK(hit(g, 1433, 400) == "1,0");   // first gap pixel
         CHECK(hit(g, 1432, 400) == "0,0");   // last pixel of zone 0: belongs to the window
@@ -158,7 +158,15 @@ int main() {
         CHECK(hit(g, 600, 852) == "0,1");    // horizontal gap
         CHECK(hit(g, 1440, 852) == "1,1");   // where four zones meet: both dividers
         CHECK(hit(g, 600, 400) == "0,0");    // inside a zone
-        CHECK(HitGap(g, work, 0, POINT{ 1440, 400 }).col == 0);  // no gap, nothing to grab
+        CHECK(HitGap(g, work, 0, POINT{ 1440, 400 }, 0).col == 0);  // no gap and no grab band: nothing to grab
+        // Spacing off: the seam itself is the handle, with a few pixels of each neighbor.
+        CHECK(HitGap(g, work, 0, POINT{ 1440, 400 }, 4).col == 1);  // exactly on the seam
+        CHECK(HitGap(g, work, 0, POINT{ 1436, 400 }, 4).col == 1);  // 4 px into the left zone
+        CHECK(HitGap(g, work, 0, POINT{ 1435, 400 }, 4).col == 0);  // 5 px in: a zone, not the handle
+        CHECK(HitGap(g, work, 0, POINT{ 1444, 400 }, 4).col == 1);  // 4 px into the right zone
+        CHECK(HitGap(g, work, 0, POINT{ 1445, 400 }, 4).col == 0);  // 5 px in: a zone
+        CHECK(HitGap(g, work, 0, POINT{ 1440, 852 }, 4).col == 1 && HitGap(g, work, 0, POINT{ 1440, 852 }, 4).row == 1);
+        CHECK(HitGap(g, work, 0, POINT{ 1440, 400 }, 4).row == 0);  // not near the row seam
         // Merged top row: the vertical divider only exists in the bottom row.
         GridInfo merged = Grid(2, 2, { 5000, 5000 }, { 5000, 5000 }, { { 0, 0 }, { 1, 2 } });
         CHECK(hit(merged, 1440, 300) == "0,0");
@@ -170,6 +178,29 @@ int main() {
         MoveDivider(moved, GapHit{ 1, 1 }, work, POINT{ 10, 1700 });
         CHECK(moved.colPct[0] == 500 && moved.rowPct[0] == 9500);
         CHECK(DividerRect(g, work, 15, true, 1).left == 1433 && DividerRect(g, work, 15, true, 1).right == 1447);
+    }
+
+    // A second monitor to the left of the primary: negative screen coordinates behave the same.
+    {
+        RECT work{ -1920, 0, 0, 1080 };
+        GridInfo g = EvenGrid(1, 2);
+        GapHit h = HitGap(g, work, 16, POINT{ -960, 500 }, 8);
+        CHECK(h.col == 1 && h.row == 0);
+        GridInfo moved = g;
+        MoveDivider(moved, h, work, POINT{ -1200, 0 });
+        CHECK(moved.colPct[0] == 3750 && moved.colPct[1] == 6250);
+        RECT bar = DividerRect(moved, work, 16, true, 1);
+        CHECK(bar.left == -1208 && bar.right == -1192);
+    }
+
+    // The 2x3 external layout has spacing off: its seams still need a handle.
+    {
+        RECT work{ 2880, 0, 4800, 1160 };
+        GridInfo g = EvenGrid(2, 3);
+        GapHit h = HitGap(g, work, 0, POINT{ 3520, 500 }, 4);  // first column seam, 50% of 1920 = 960
+        CHECK(h.col == 1 && h.row == 0);
+        GapHit corner = HitGap(g, work, 0, POINT{ 3520, 580 }, 4);  // row seam at 50% of 1160
+        CHECK(corner.col == 1 && corner.row == 1);
     }
 
     // Mapping windows from an old layout to a new one.
@@ -190,6 +221,41 @@ int main() {
         // A different work area size (taskbar moved) keeps the same zones.
         ComboGrid shorter = BuildCombos(GridZones(Grid(2, 2, { 4935, 5065 }, { 5840, 4160 }, { { 0, 2 }, { 1, 3 } }), RECT{ 0, 0, 2880, 1600 }, 21), 2);
         CHECK(map(shorter, "1,3") == "1,3");
+    }
+
+    // One press organize: every window gets a combination of its own, best fit.
+    {
+        RECT work{ 0, 0, 2880, 1704 };
+        ComboGrid g = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);  // zones 0 1 / 2 3
+        CHECK(g.combos.size() == 9);
+        int q0 = ByZones(g, "0"), q1 = ByZones(g, "1"), q2 = ByZones(g, "2"), q3 = ByZones(g, "3");
+        RECT z0 = g.combos[q0].actual, z1 = g.combos[q1].actual, z2 = g.combos[q2].actual;
+        RECT top = g.combos[ByZones(g, "0,1")].actual;
+        // Nothing to place.
+        CHECK(AssignToGrid(g, {}).empty());
+        // A window that is already snapped keeps its combination...
+        auto plan = AssignToGrid(g, { { z0, q0 } });
+        CHECK(plan.size() == 1 && plan[0] == q0);
+        // ...and a floating window takes the zone it sits on.
+        plan = AssignToGrid(g, { { z2, -1 } });
+        CHECK(plan.size() == 1 && plan[0] == q2);
+        // A wide window takes the top pair before the singles are used up.
+        plan = AssignToGrid(g, { { top, -1 }, { z0, -1 }, { z1, -1 }, { z2, -1 } });
+        CHECK(plan.size() == 4 && Zones(g, plan[0]) == "0,1");
+        CHECK(plan[1] == q0 && plan[2] == q1 && plan[3] == q2);
+        // Ten windows on nine combinations: nine are placed, the last one is left alone.
+        std::vector<WindowTarget> many;
+        for (int i = 0; i < 10; ++i) many.push_back({ RECT{ 10 + i, 10 + i, 200 + i, 200 + i }, -1 });
+        plan = AssignToGrid(g, many);
+        int placed = 0;
+        for (int k : plan) placed += k >= 0 ? 1 : 0;
+        CHECK(plan.size() == 10 && placed == 9);
+        // Two windows claiming the same combination: the second one moves to a free one.
+        plan = AssignToGrid(g, { { z0, q0 }, { g.combos[q3].actual, q0 } });
+        CHECK(plan[0] == q0 && plan[1] >= 0 && plan[1] != q0);
+        // The largest window is matched first, so the small one doesn't take its combination.
+        plan = AssignToGrid(g, { { z0, -1 }, { top, -1 } });
+        CHECK(Zones(g, plan[1]) == "0,1" && plan[0] == q0);
     }
 
     // Save / apply round trip on a temp copy of FancyZones-style files.

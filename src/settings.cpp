@@ -151,6 +151,8 @@ std::vector<Widget> Build() {
     add(R(384, 656, 136, 36), ID_SHOW, W_BUTTON, L"Show zones");
     if (!g_cfg.editorHotkey.empty())
         add(R(40, 700, 480, 22), ID_NONE, W_DIM, HotkeyLabel(g_cfg.editorHotkey) + L" opens the editor on the monitor under the mouse");
+    if (!g_cfg.organizeHotkey.empty())
+        add(R(40, 726, 480, 22), ID_NONE, W_DIM, HotkeyLabel(g_cfg.organizeHotkey) + L" puts every open window into the zones (or use the tray menu)");
 
     // Right card: appearance, behavior and mouse.
     const int x = 576, cw = 192, row = 36;  // right column starts at x and is 384 wide; segmented controls are cw wide
@@ -192,7 +194,7 @@ std::vector<Widget> Build() {
     y += 10;
     section(L"Mouse");
     toggle(L"Drag + right-click snaps to zones", ID_T_DRAG, g_cfg.dragSnap);
-    toggle(L"Drag the gap between windows to resize", ID_T_GAP, g_cfg.gapDrag);
+    toggle(L"Drag between windows to resize", ID_T_GAP, g_cfg.gapDrag);
     seg(L"Dragging a window edge", ID_SEG_EDGES, { L"Snap", L"Lines", L"Off" }, g_cfg.edgeResize == 1 ? 0 : g_cfg.edgeResize == 2 ? 1 : 2);
     // Zone snapping: how far the two/four-zone area reaches into the zones, plus its on/off switch.
     label(L"Zone snapping", 384 - 172);

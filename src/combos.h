@@ -35,6 +35,12 @@ int EntryCombo(const ComboGrid& g, Dir travel, double n0, double n1);
 // Normalized span of a combo on the axis perpendicular to d.
 void CrossSpan(const ComboGrid& g, int cur, Dir d, double& n0, double& n1);
 int MatchCombo(const ComboGrid& g, const RECT& r, double* iou = nullptr);
+// One-press organize of every open window: each window gets a combination of its own. A window
+// that already sits in one (keep >= 0) keeps it; the rest are matched largest first, each taking
+// the free combination that overlaps its rect most. The result has one combo index per window,
+// -1 for a window that is left as it is (every combination already taken).
+struct WindowTarget { RECT rect; int keep = -1; };
+std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows);
 // The combination in `to` that corresponds to combination idx of `from` after a layout change:
 // the same cells and zones when the grid shape is unchanged, otherwise the closest by relative position.
 int MapCombo(const ComboGrid& from, int idx, const ComboGrid& to);

@@ -3,6 +3,7 @@
 #include "editor.h"
 #include "snap.h"
 #include <dwmapi.h>
+#include <shellscalingapi.h>
 #include <climits>
 #include <mutex>
 
@@ -204,6 +205,15 @@ Snapshot Collect(size_t mi) {
     return s;
 }
 
+// Half-width of the strip around a divider that works as its handle. With a gap, the gap itself;
+// without one (spacing 0), a few pixels of each neighbor, so flush zones can still be resized.
+int GrabBand(const MonCtx& m) {
+    if (m.spacing > 0) return std::max(1, m.spacing / 2);
+    UINT dx = 96, dy = 96;
+    if (FAILED(GetDpiForMonitor(m.h, MDT_EFFECTIVE_DPI, &dx, &dy))) dx = 96;
+    return std::max(2, MulDiv(4, (int)dx, 96));  // 4 px each side at 100%
+}
+
 // Cheap part: is p in a gap of a draggable grid layout at all?
 bool QuickHit(POINT p, size_t& mi, GapHit& hit, const CustomLayout*& layout) {
     if (!g_cfg.enabled || !g_cfg.gapDrag || EditorOpen()) return false;
@@ -211,10 +221,10 @@ bool QuickHit(POINT p, size_t& mi, GapHit& hit, const CustomLayout*& layout) {
     mi = SIZE_MAX;
     for (size_t i = 0; i < g_mons.size(); ++i)
         if (g_mons[i].h == h) mi = i;
-    if (mi == SIZE_MAX || !g_mons[mi].ok || g_mons[mi].spacing <= 0) return false;
+    if (mi == SIZE_MAX || !g_mons[mi].ok) return false;
     layout = AppliedCustom(g_mons[mi]);
     if (!layout || !layout->isGrid) return false;
-    hit = HitGap(layout->grid, g_mons[mi].work, g_mons[mi].spacing, p);
+    hit = HitGap(layout->grid, g_mons[mi].work, g_mons[mi].spacing, p, GrabBand(g_mons[mi]));
     return hit.col || hit.row;
 }
 
@@ -236,6 +246,7 @@ GapHit VisibleHit(const MonCtx& m, const GridInfo& grid, const Snapshot& s, POIN
         return INT_MAX;  // nothing: as far back as it gets
     };
     int atPointer = shownAt(p);
+    bool flush = m.spacing <= 0;  // zones touch: there is no gap, just the seam between them
     // A visible gap: a snapped window is what you see on at least one side, and the other side is
     // another snapped window or empty space (desktop, or whatever lies behind). What you see at the
     // pointer is behind the snapped window(s), i.e. seen through the gap. A window spanning the line
@@ -248,18 +259,25 @@ GapHit VisibleHit(const MonCtx& m, const GridInfo& grid, const Snapshot& s, POIN
         // An untracked side counts as empty only if it lies behind the snapped window across from it.
         if (!ta && a < b) return false;
         if (!tb && b < a) return false;
-        return (!ta || atPointer > a) && (!tb || atPointer > b);
+        if (flush) {
+            // No gap: the press must land on one of the two snapped windows whose edges meet here.
+            // The invisible resize border outside both frames stays a normal window edge resize.
+            return atPointer != INT_MAX && tracked(s.shown[atPointer].w) && (atPointer == a || atPointer == b);
+        }
+        return (!ta || atPointer > a) && (!tb || atPointer > b);  // seen through the gap
     };
-    int d = m.spacing / 2 + std::max(2, m.spacing / 4);  // probe distance into each side, past the gap
+    int band = GrabBand(m);
+    int d = band + std::max(2, band / 2);  // probe distance into each side, past the gap
+    int across = flush ? band * 2 + 1 : m.spacing;  // reach the other divider when at a corner
     GapHit out;
     if (hit.col) {
         RECT g = DividerRect(grid, m.work, m.spacing, true, hit.col);
-        for (int y : { p.y, p.y - m.spacing, p.y + m.spacing })  // at a corner the row gap is at p.y itself
+        for (int y : { p.y, p.y - across, p.y + across })  // at a corner the row gap is at p.y itself
             if (gapBetween(POINT{ g.left - d, y }, POINT{ g.right + d, y })) { out.col = hit.col; break; }
     }
     if (hit.row) {
         RECT g = DividerRect(grid, m.work, m.spacing, false, hit.row);
-        for (int x : { p.x, p.x - m.spacing, p.x + m.spacing })
+        for (int x : { p.x, p.x - across, p.x + across })
             if (gapBetween(POINT{ x, g.top - d }, POINT{ x, g.bottom + d })) { out.row = hit.row; break; }
     }
     return out;
@@ -271,7 +289,15 @@ void ShowBars(size_t mi, const GridInfo& grid, GapHit hit, BYTE alpha, Frame f =
     for (int i = 0; i < 2; ++i) {
         int idx = i == 0 ? hit.col : hit.row;
         f.barOn[i] = idx != 0;
-        if (idx) f.bars[i] = DividerRect(grid, m.work, m.spacing, i == 0, idx);
+        if (!idx) continue;
+        f.bars[i] = DividerRect(grid, m.work, m.spacing, i == 0, idx);
+        if (m.spacing <= 0) {
+            // A flush layout has a zero-width divider rect: draw a thin bar at the seam instead.
+            int t = std::max(3, GrabBand(m));
+            RECT& r = f.bars[i];
+            if (i == 0) { int c = (r.left + r.right) / 2; r.left = c - t / 2; r.right = r.left + t; }
+            else { int c = (r.top + r.bottom) / 2; r.top = c - t / 2; r.bottom = r.top + t; }
+        }
     }
     Submit(std::move(f));
 }
@@ -568,6 +594,13 @@ void GapDragInit(HINSTANCE inst) {
 void GapDragShutdown() {
     if (s_hook) UnhookWindowsHookEx(s_hook);
     s_hook = nullptr;
+}
+
+void GapDragReload() {
+    if (!s_msg) return;  // called before GapDragInit at startup
+    if (s_active) Finish(true);
+    StopEdgeResize();
+    ClearHover();
 }
 
 bool GapDragActive() { return s_active; }

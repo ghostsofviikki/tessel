@@ -18,7 +18,7 @@ if not exist "%OBJ%" mkdir "%OBJ%"
 set OPT=/O1 /GL /MT
 if /i "%1"=="debug" set OPT=/Od /Zi /MTd
 set CFLAGS=/nologo /utf-8 /std:c++20 /EHsc /W4 /wd4100 /DUNICODE /D_UNICODE %OPT% /Fo"%OBJ%\\"
-set LIBS=user32.lib gdi32.lib shell32.lib advapi32.lib ole32.lib dwmapi.lib comdlg32.lib shcore.lib
+set LIBS=user32.lib gdi32.lib shell32.lib advapi32.lib ole32.lib dwmapi.lib comdlg32.lib shcore.lib dbghelp.lib
 
 rem App icon: drawn by the same code as the tray icon, then compiled into a resource.
 cl /nologo /utf-8 /std:c++20 /EHsc /O1 /DUNICODE /D_UNICODE /Fo"%OBJ%\\" "%ROOT%tools\make_icon.cpp" "%ROOT%src\icon.cpp" /Fe"%OBJ%\make_icon.exe" /link user32.lib gdi32.lib advapi32.lib || exit /b 1
@@ -26,7 +26,7 @@ cl /nologo /utf-8 /std:c++20 /EHsc /O1 /DUNICODE /D_UNICODE /Fo"%OBJ%\\" "%ROOT%
 > "%OBJ%\tes.rc" echo 1 ICON "tes.ico"
 rc /nologo /fo "%OBJ%\tes.res" "%OBJ%\tes.rc" || exit /b 1
 
-set SRC=main combos layout snap store editor icon preview settings dragsnap gapdrag
+set SRC=main combos layout snap store editor icon preview settings dragsnap gapdrag crash
 set FILES=
 for %%f in (%SRC%) do call set FILES=%%FILES%% "%ROOT%src\%%f.cpp"
 cl %CFLAGS% %FILES% "%OBJ%\tes.res" /Fe"%ROOT%bin\tes.exe" /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF %LIBS% || exit /b 1

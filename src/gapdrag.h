@@ -7,6 +7,9 @@
 
 void GapDragInit(HINSTANCE inst);
 void GapDragShutdown();
+// Monitors were rebuilt (display hot-plug, work-area change): drop cached window snapshots and
+// monitor indices. An unfinished drag is cancelled, since its monitor may be gone.
+void GapDragReload();
 bool GapDragActive();
 // Resizing a snapped window by its edge moves the zone divider under that edge instead
 // (EVENT_SYSTEM_MOVESIZESTART / END). Does nothing for moves or windows not in a zone.

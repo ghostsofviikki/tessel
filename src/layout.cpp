@@ -182,9 +182,9 @@ static std::vector<int> Edges(const std::vector<int>& pct, int origin, int lengt
     return e;
 }
 
-GapHit HitGap(const GridInfo& g, RECT work, int spacing, POINT p) {
+GapHit HitGap(const GridInfo& g, RECT work, int spacing, POINT p, int band) {
     GapHit hit;
-    if (spacing <= 0 || !PtInRect(&work, p)) return hit;
+    if (band <= 0 || !PtInRect(&work, p)) return hit;
     std::vector<int> xs = Edges(g.colPct, work.left, work.right - work.left);
     std::vector<int> ys = Edges(g.rowPct, work.top, work.bottom - work.top);
     auto cell = [](const std::vector<int>& e, int v) {
@@ -194,17 +194,24 @@ GapHit HitGap(const GridInfo& g, RECT work, int spacing, POINT p) {
         return (int)e.size() - 2;
     };
     // GridZones insets both sides of an inner edge by spacing / 2, so the gap is [edge - s/2, edge + s/2).
-    auto inGap = [&](int v, int edge) { return v >= edge - spacing / 2 && v < edge + spacing / 2; };
+    // With spacing 0 there is no gap to press in, so the seam itself becomes the handle: a band of
+    // `band` px reaches into the zones on both sides.
+    int half = std::max(spacing / 2, band);
+    bool flush = spacing <= 0;
+    auto inGap = [&](int v, int edge) {
+        return flush ? (v >= edge - half && v <= edge + half) : (v >= edge - half && v < edge + half);
+    };
+    int probe = std::max(spacing, half * 2 + 1);  // far enough to reach the neighboring row or column
     int r = cell(ys, p.y), c = cell(xs, p.x);
     for (int i = 1; i < g.cols; ++i)
         if (inGap(p.x, xs[i])) {
             // Near a row divider the point can sit in either row; a merged cell has no gap at all.
-            for (int rr : { r, cell(ys, p.y - spacing), cell(ys, p.y + spacing) })
+            for (int rr : { r, cell(ys, p.y - probe), cell(ys, p.y + probe) })
                 if (g.cellMap[rr][i - 1] != g.cellMap[rr][i]) hit.col = i;
         }
     for (int j = 1; j < g.rows; ++j)
         if (inGap(p.y, ys[j])) {
-            for (int cc : { c, cell(xs, p.x - spacing), cell(xs, p.x + spacing) })
+            for (int cc : { c, cell(xs, p.x - probe), cell(xs, p.x + probe) })
                 if (g.cellMap[j - 1][cc] != g.cellMap[j][cc]) hit.row = j;
         }
     return hit;

@@ -18,6 +18,7 @@ struct Config {
     std::vector<std::wstring> excluded;
     std::wstring layoutsDir;
     std::wstring editorHotkey = L"win+shift+z";
+    std::wstring organizeHotkey = L"win+shift+o";  // one press: every open window into the zones
     bool reflow = true;
     bool snapNew = true;        // move newly opened windows into the grid
     bool rememberZones = true;  // ...into the zone that app used last

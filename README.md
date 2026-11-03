@@ -15,6 +15,7 @@ Layouts are stored in `%LOCALAPPDATA%\Tes\layouts` (`custom-layouts.json`, `appl
 | Win+Left / Win+Right | Move half a zone sideways: zone → pair → next zone. At the edge, go to the next monitor. |
 | Win+Up / Win+Down | Move half a zone vertically. Win+Up at the top maximizes; Win+Down at the bottom minimizes. |
 | Win+Alt+Arrow | Jump one whole zone, skipping the pair in between |
+| Win+Shift+O, or **Organize all windows** in the tray menu | Put every open window on the monitor into the zones at once |
 | Win+Shift+Arrow, Win+Ctrl+Arrow | Left to Windows (move to another monitor, switch virtual desktop) |
 
 On a 2x2 layout (zones `0 2 / 1 3`), the window moves around this map:
@@ -64,7 +65,7 @@ What you point at decides the target:
 
 ## Resizing windows by dragging the gap
 
-When windows are snapped side by side, press in the empty gap between them and drag:
+When windows are snapped side by side, press in the empty gap between them and drag. If the layout's spacing is off (0), the zones touch: the seam between two zones works as the handle too, with a few pixels on each side counting as the grab area:
 - **Vertical gap:** left or right.
 - **Horizontal gap:** up or down.
 - **Where four zones meet:** any direction, moving both lines at once.
@@ -73,8 +74,8 @@ When the pointer is over a gap you can drag, a faint bar in your zone color appe
 
 Rules:
 - **A window beside the gap:** at least one side must be a snapped window; the other side can be another snapped window or an empty zone. With no snapped window next to the gap, there's no bar.
-- **Gap only:** a click that lands on a window is never taken. That includes a window spanning the line, and a floating or maximized window in front of the tiles. A window behind the tiles that shows through the gap doesn't block it.
-- **When it works:** grid layouts with a gap larger than 0.
+- **The divider only:** with a gap, a click that lands on a window is never taken. That includes a window spanning the line, and a floating or maximized window in front of the tiles. A window behind the tiles that shows through the gap doesn't block it. With spacing off, the press lands on one of the two snapped windows whose edges meet at the seam, and only within a few pixels of it; a window spanning the line or floating in front still blocks it.
+- **When it works:** grid layouts, with or without a gap.
 - **Limits:** every row and column stays at least 5% wide. Apps with a minimum size stop shrinking at that size.
 
 Turn it off in Settings → Mouse, or with `gap_drag=0`.
@@ -97,9 +98,20 @@ When a window opens, Tes moves it into the grid about a quarter of a second late
 
 Dialogs, maximized windows, tool windows and excluded apps are left alone, and each window is adjusted only once, so moving it afterwards sticks. Both behaviors can be turned off in Settings (`snap_new_windows`, `remember_app_zones`). The per-app history is kept in `%LOCALAPPDATA%\Tes\history.ini`.
 
+## Organizing all windows at once
+
+Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all windows**. Every open window on each monitor with a layout goes into a zone or combination of its own:
+
+- **Already in a zone:** it stays there.
+- **Not in a zone:** the window takes the free combination that matches its size and position best, so a wide window gets a pair and a small one a single zone. The largest windows are matched first, so they find a combination big enough before the small ones take the singles.
+- **More windows than zones:** the extra ones are left where they are.
+- **Left alone:** maximized, minimized, dialogs, excluded apps, elevated windows (unless Tes runs elevated), and windows on a monitor with no layout.
+
+The hotkey is configurable: set `organize_hotkey` in `tes.ini`. Empty turns it off; the tray menu item always works.
+
 ## Settings
 
-Left-click the tray icon, or right-click it and choose **Settings**. The tray menu has only **Settings** and **Exit**.
+Left-click the tray icon, or right-click it and choose **Settings**. The tray menu has **Settings**, **Organize all windows** and **Exit**.
 
 - **Layout gallery:** shows your layouts and ready-made templates (2 or 3 columns, 2 × 2, 2 × 3, wide center, main + stack, center + corners, 2 rows). Click one to use it on the monitor; with several monitors, pick the monitor with the tabs above the gallery.
   - Choosing a template saves it as one of your layouts, so you can edit it.
