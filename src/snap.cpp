@@ -102,6 +102,17 @@ bool PointerOnEdge(HWND w) {
     GetCursorPos(&p);
     RECT v = VisualRect(w);
     if (!PtInRect(&v, p)) return true;  // in the invisible resize border outside the frame
+    // Ask the window for its real hit-test code: DWM borders, custom title bars, and resize
+    // grips on the top edge all report what the press will do. A window that doesn't answer
+    // (e.g. it is busy) falls back to the frame's resize border.
+    DWORD_PTR hit = 0;
+    if (SendMessageTimeoutW(w, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y), SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &hit)) {
+        switch (hit & 0xFFFF) {
+        case HTLEFT: case HTRIGHT: case HTTOP: case HTTOPLEFT: case HTTOPRIGHT:
+        case HTBOTTOM: case HTBOTTOMLEFT: case HTBOTTOMRIGHT: return true;
+        default: return false;  // caption, client, or a custom drag region: a move
+        }
+    }
     int d = MulDiv(6, (int)GetDpiForWindow(w), 96);  // resize grip just inside the frame
     return p.x < v.left + d || p.x >= v.right - d || p.y < v.top + d || p.y >= v.bottom - d;
 }

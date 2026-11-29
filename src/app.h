@@ -7,8 +7,9 @@
 struct Config {
     bool enabled = true;                     // Win+Arrow snapping on/off
     std::wstring edgeH = L"monitor";         // monitor | wrap | stop
-    std::wstring upAtTop = L"maximize";      // maximize | stop
-    std::wstring downAtBottom = L"minimize"; // minimize | stop
+    std::wstring edgeV = L"monitor";         // monitor | off: Win+Up/Down at the top/bottom edge
+    std::wstring upAtTop = L"maximize";      // no monitor above: maximize | stop
+    std::wstring downAtBottom = L"minimize"; // no monitor below: minimize | stop
     int maxSpan = 2;
     bool altJump = true;
     bool overlay = true;
@@ -23,6 +24,7 @@ struct Config {
     bool snapNew = true;        // move newly opened windows into the grid
     bool rememberZones = true;  // ...into the zone that app used last
     bool dragSnap = true;       // drag + right button shows zones, drop snaps
+    bool snapOnRelease = false; // letting go of a dragged window snaps it into the closest zone
     bool snapArea = true;       // zone snapping: the two/four-zone area reaches into the zones...
     int snapAreaPx = 20;        // ...by this many pixels (at 100% scaling)
     bool gapDrag = true;        // drag the gap between snapped windows to resize them

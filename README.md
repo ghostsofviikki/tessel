@@ -12,11 +12,11 @@ Layouts are stored in `%LOCALAPPDATA%\Tes\layouts` (`custom-layouts.json`, `appl
 
 | Keys | Action |
 |---|---|
-| Win+Left / Win+Right | Move half a zone sideways: zone → pair → next zone. At the edge, go to the next monitor. |
-| Win+Up / Win+Down | Move half a zone vertically. Win+Up at the top maximizes; Win+Down at the bottom minimizes. |
+| Win+Left / Win+Right | Move half a zone sideways: zone → pair → next zone. At the edge, go to the monitor placed there in Windows display settings. |
+| Win+Up / Win+Down | Move half a zone vertically. At the top/bottom edge, go to the monitor placed above/below; with none there, Win+Up maximizes and Win+Down minimizes. |
 | Win+Alt+Arrow | Jump one whole zone, skipping the pair in between |
 | Win+Shift+O, or **Organize all windows** in the tray menu | Put every open window on the monitor into the zones at once |
-| Win+Shift+Arrow, Win+Ctrl+Arrow | Left to Windows (move to another monitor, switch virtual desktop) |
+| Win+Shift+Arrow, Win+Ctrl+Arrow | Left to Windows (Windows only moves left/right; Tes handles up/down too) |
 
 On a 2x2 layout (zones `0 2 / 1 3`), the window moves around this map:
 
@@ -26,6 +26,8 @@ T        [0]      [0,2]        [2]
 T+B     [0,1]   [0,1,2,3]     [2,3]
 B        [1]      [1,3]        [3]
 ```
+
+Monitor hops follow the **Windows display arrangement**: a monitor counts as being to the left, right, above or below only when it lies on that side and overlaps the current monitor on the other axis. Dragging a display in Windows to a new place (including below, or offset) is picked up straight away, and a monitor that only touches a corner is not chosen. A maximized window counts as touching every edge, so it moves to the neighbouring monitor too. If that monitor has no layout, the window moves there as a normal window, keeping its share of the screen.
 
 If the foreground window isn't snappable, the keys go to Windows' normal Snap. That covers tool windows, windows that can't be resized, fullscreen windows, excluded apps, elevated windows (unless Tes itself runs elevated), and windows on a monitor with no layout.
 
@@ -54,7 +56,7 @@ Maximized and minimized windows are left alone. Turn this off with `reflow_windo
 
 1. Drag a window by its title bar.
 2. While holding the left button, click the **right** button. The zones of the monitor under the pointer appear. The zone you'll snap to is filled in; the others are outlines.
-3. Let go of the left button to snap there. Right-click again during the drag to hide the zones and drop the window normally.
+3. Let go of the left button to snap there. Right-click again during the drag to hide the zones and drop the window normally, or press Esc to drop without snapping.
 
 What you point at decides the target:
 - **Inside a zone:** that zone.
@@ -62,6 +64,8 @@ What you point at decides the target:
 - **Where four zones meet:** all four.
 
 **Zone snapping** (Settings → Mouse) extends that two- and four-zone area the given number of pixels into the zones, so you don't have to hit the thin gap exactly. Default: 20 px at 100% scaling, so it feels the same on every monitor. With it off, only the gap itself counts. The ini keys are `drag_snap`, `snap_area` and `snap_area_px`.
+
+**Snap on release** (Settings → Mouse, `snap_on_release`) skips the right-click: when you let go of a dragged window, it moves into the single zone it overlaps most, or the nearest zone if it was dropped outside every zone. It is off by default. If you do use the right button, its choice wins, and Esc or a second right-click still drops the window without snapping.
 
 ## Resizing windows by dragging the gap
 
@@ -125,8 +129,9 @@ Left-click the tray icon, or right-click it and choose **Settings**. The tray me
   - Start with Windows.
   - Move windows when the layout changes.
   - Win+Alt+Arrow jumps.
-  - What happens at the screen edge.
+  - What happens at the left/right edge (monitor, wrap, stop) and at the top/bottom edge (monitor, maximize/minimize, nothing).
   - The largest combination.
+- **Mouse:** drag + right-click zone snapping, snap a dragged window on release (off by default), drag between windows to resize, how a snapped window's edge drag behaves, and the zone snapping reach.
 
 The window follows the Windows light/dark theme. The tray icon is black on a light taskbar and white on a dark one.
 
@@ -154,4 +159,3 @@ Settings are in `bin\tes.ini`, which is created on first run and reloaded when s
 
 - Supported layout types: custom grid, custom canvas, and the `columns` / `rows` templates. Other templates (`grid`, `priority-grid`, `focus`) fall back to Windows Snap.
 - Elevated windows (Task Manager, admin terminals) can only be moved if Tes runs elevated.
-- No mouse drag snapping. That's milestone 5 in the plan.

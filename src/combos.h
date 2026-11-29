@@ -27,6 +27,10 @@ struct ComboGrid {
 
 ComboGrid BuildCombos(const std::vector<Zone>& zones, int maxSpan);
 int FindCombo(const ComboGrid& g, Span x, Span y);
+// The monitor in direction d from `from`, using the real display arrangement (rects in screen
+// pixels). A monitor is a neighbour only when it lies beyond that edge and overlaps `from` on the
+// perpendicular axis; touching at a corner does not count. Returns -1 when there is none.
+int NeighborMonitor(const std::vector<RECT>& monitors, int from, Dir d);
 // Next combo in direction d, or -1 at the edge. jump: skip to the next non-overlapping span.
 int StepCombo(const ComboGrid& g, int cur, Dir d, bool jump);
 // Combo at the edge a window enters from when travelling in d (used for wrap and monitor hops).

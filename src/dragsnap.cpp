@@ -1,5 +1,6 @@
 #include "dragsnap.h"
 #include "app.h"
+#include "crash.h"
 #include "snap.h"
 #include <shellscalingapi.h>
 #include <mutex>
@@ -12,9 +13,9 @@ constexpr COLORREF kKey = RGB(255, 0, 255);  // transparent background of the ov
 HINSTANCE s_inst;
 std::function<void(HWND, const MonCtx&, int)> s_onSnap;
 HWND s_drag;          // window being dragged
-SIZE s_startSize;     // a resize changes the size; a move doesn't
-bool s_fromMaximized; // dragging a maximized window restores it (new size) but is always a move
 bool s_zones;         // right button toggled the zones on
+bool s_usedZones;     // the right button was used during this drag (so auto-snap stays out)
+bool s_cancelled;     // Escape was pressed during this drag: drop without snapping
 HHOOK s_mouse;
 HWND s_overlay;
 size_t s_mon = SIZE_MAX;
@@ -28,12 +29,6 @@ COLORREF Mix(COLORREF a, COLORREF b, double t) {
 void Fill(HDC dc, const RECT& r, COLORREF c) {
     SetDCBrushColor(dc, c);
     FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
-}
-
-bool Moving() {
-    if (s_fromMaximized) return true;  // maximized windows can't be resized by dragging
-    RECT r;
-    return GetWindowRect(s_drag, &r) && r.right - r.left == s_startSize.cx && r.bottom - r.top == s_startSize.cy;
 }
 
 // The zones display has its own thread: painting a monitor-sized layered window takes several ms,
@@ -158,11 +153,10 @@ LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
         auto* m = (MSLLHOOKSTRUCT*)lp;
         if (wp == WM_RBUTTONDOWN) {
             // The right button is ours during a drag; the app and the move loop never see it.
-            if (Moving()) {
-                s_zones = !s_zones;
-                if (s_zones) Update(m->pt);
-                else Hide();
-            }
+            s_usedZones = true;
+            s_zones = !s_zones;
+            if (s_zones) Update(m->pt);
+            else Hide();
             return 1;
         }
         if (wp == WM_RBUTTONUP) return 1;
@@ -176,6 +170,8 @@ void Stop() {
     s_mouse = nullptr;
     s_drag = nullptr;
     s_zones = false;
+    s_usedZones = false;
+    s_cancelled = false;
     Hide();
 }
 
@@ -198,13 +194,24 @@ void DragSnapInit(HINSTANCE inst, std::function<void(HWND, const MonCtx&, int)> 
 
 void DragSnapStart(HWND w) {
     Stop();
-    if (!g_cfg.dragSnap || !IsSnappable(w, g_cfg.excluded)) return;
-    RECT r;
-    GetWindowRect(w, &r);
+    if (!g_cfg.dragSnap && !g_cfg.snapOnRelease) return;
+    if (!IsSnappable(w, g_cfg.excluded)) {
+        CrashLog(L"dragsnap: hwnd=%p is not snappable", w);
+        return;
+    }
     s_drag = w;
-    s_startSize = SIZE{ r.right - r.left, r.bottom - r.top };
-    s_fromMaximized = IsZoomed(w) != FALSE;
-    s_mouse = SetWindowsHookExW(WH_MOUSE_LL, MouseProc, s_inst, 0);  // only while a drag is in progress
+    s_usedZones = false;
+    s_cancelled = false;
+    // The mouse hook is only needed for the right-click zone picker; a plain release is
+    // handled by EVENT_SYSTEM_MOVESIZEEND alone.
+    if (g_cfg.dragSnap) {
+        s_mouse = SetWindowsHookExW(WH_MOUSE_LL, MouseProc, s_inst, 0);
+        if (!s_mouse) CrashLog(L"dragsnap: mouse hook failed, error %lu", GetLastError());
+    }
+}
+
+void DragSnapCancel() {
+    if (s_drag) s_cancelled = true;
 }
 
 void DragSnapTest(HWND w, POINT p, bool keepOpen) {
@@ -215,11 +222,53 @@ void DragSnapTest(HWND w, POINT p, bool keepOpen) {
     if (!keepOpen) DragSnapEnd(w);
 }
 
+void DragSnapReleaseTest(HWND w) {
+    DragSnapStart(w);
+    if (w == s_drag) DragSnapEnd(w);
+}
+
+// The single zone a released window should take: the one it overlaps most, or the nearest
+// one to its centre when it was dropped outside every zone.
+static int ClosestZone(const ComboGrid& g, const RECT& r) {
+    int best = -1;
+    long long bestArea = 0;
+    for (int k = 0; k < (int)g.combos.size(); ++k) {
+        const Combo& c = g.combos[k];
+        if (c.zones.size() != 1) continue;
+        RECT isect;
+        if (!IntersectRect(&isect, &r, &c.actual)) continue;
+        long long area = (long long)(isect.right - isect.left) * (isect.bottom - isect.top);
+        if (area > bestArea) {
+            bestArea = area;
+            best = k;
+        }
+    }
+    if (best >= 0) return best;
+    POINT center{ (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+    return ZoneComboAt(g, center);
+}
+
 void DragSnapEnd(HWND w) {
     if (w != s_drag) return;
-    bool snap = s_zones && s_mon < g_mons.size() && s_combo >= 0 && Moving() && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000);
+    bool snap = s_zones && s_mon < g_mons.size() && s_combo >= 0 && !s_cancelled;
     size_t mon = s_mon;
     int combo = s_combo;
+    if (!snap && g_cfg.snapOnRelease && !s_zones && !s_usedZones && !s_cancelled) {
+        // A plain drop: take the zone box the window ended up over.
+        HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        for (size_t i = 0; i < g_mons.size(); ++i) {
+            if (g_mons[i].h != h || !g_mons[i].ok) continue;
+            int k = ClosestZone(g_mons[i].grid, VisualRect(w));
+            if (k >= 0) {
+                mon = i;
+                combo = k;
+                snap = true;
+            }
+            break;
+        }
+    }
+    if (s_zones && !snap)
+        CrashLog(L"dragsnap: drop without snap: mon=%d combo=%d cancelled=%d", (int)s_mon, s_combo, s_cancelled);
     Stop();
     if (snap && s_onSnap) s_onSnap(w, g_mons[mon], combo);
 }

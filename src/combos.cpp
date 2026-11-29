@@ -93,6 +93,44 @@ int FindCombo(const ComboGrid& g, Span x, Span y) {
     return -1;
 }
 
+int NeighborMonitor(const std::vector<RECT>& monitors, int from, Dir d) {
+    if (from < 0 || from >= (int)monitors.size()) return -1;
+    const RECT& f = monitors[from];
+    int best = -1;
+    long long bestGap = LLONG_MAX, bestOverlap = 0;
+    for (int i = 0; i < (int)monitors.size(); ++i) {
+        if (i == from) continue;
+        const RECT& m = monitors[i];
+        long long gap, overlap;
+        switch (d) {
+        case Dir::Right:
+            gap = (long long)m.left - f.right;
+            overlap = (long long)std::min(f.bottom, m.bottom) - std::max(f.top, m.top);
+            break;
+        case Dir::Left:
+            gap = (long long)f.left - m.right;
+            overlap = (long long)std::min(f.bottom, m.bottom) - std::max(f.top, m.top);
+            break;
+        case Dir::Down:
+            gap = (long long)m.top - f.bottom;
+            overlap = (long long)std::min(f.right, m.right) - std::max(f.left, m.left);
+            break;
+        default:
+            gap = (long long)f.top - m.bottom;
+            overlap = (long long)std::min(f.right, m.right) - std::max(f.left, m.left);
+            break;
+        }
+        if (gap < -2) continue;  // not beyond that edge (2 px slack for rounding)
+        if (overlap <= 0) continue;  // only the corner touches: not in that direction
+        if (gap < bestGap || (gap == bestGap && overlap > bestOverlap)) {
+            bestGap = gap;
+            bestOverlap = overlap;
+            best = i;
+        }
+    }
+    return best;
+}
+
 int StepCombo(const ComboGrid& g, int cur, Dir d, bool jump) {
     const Combo& c = g.combos[cur];
     bool horiz = d == Dir::Left || d == Dir::Right;

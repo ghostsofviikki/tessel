@@ -27,6 +27,8 @@ static constexpr UINT WM_APP_SNAP_WINDOW = WM_APP + 4;  // test entry: wParam = 
 static constexpr UINT WM_APP_DRAG_TEST = WM_APP + 5;    // test entry: wParam = x | y << 16 | keepOpen << 31, lParam = HWND
 static constexpr UINT WM_APP_GAP_TEST = WM_APP + 6;     // test entry: wParam = x | y << 16, lParam = phase; returns 1 if active
 static constexpr UINT WM_APP_RESIZE_TEST = WM_APP + 7;  // test entry: wParam = 0 start / 1 end of an edge resize, lParam = HWND
+static constexpr UINT WM_APP_HITTEST = WM_APP + 8;      // test entry: lParam = HWND; returns 1 when the cursor is on an edge
+static constexpr UINT WM_APP_AUTOSNAP_TEST = WM_APP + 9;  // test entry: a move ended without the right button, lParam = HWND
 static constexpr UINT_PTR TIMER_RELOAD = 1, TIMER_OVERLAY = 2;
 enum { ID_SETTINGS = 100, ID_ORGANIZE, ID_EXIT };
 static constexpr int HOTKEY_EDITOR = 1, HOTKEY_ORGANIZE = 2;
@@ -53,7 +55,10 @@ static const char* kDefaultIni =
     "enabled=1\r\n"
     "; What Win+Left/Right does at the edge of a monitor: monitor (hop to the next monitor), wrap, stop\r\n"
     "edge_horizontal=monitor\r\n"
-    "; Win+Up at the top row: maximize | stop.  Win+Down at the bottom row: minimize | stop\r\n"
+    "; Win+Up/Down follow the display arrangement the same way: monitor hops to the monitor above/below;\r\n"
+    "; off keeps them on this monitor\r\n"
+    "edge_vertical=monitor\r\n"
+    "; With no monitor above/below: Win+Up maximizes / stops, Win+Down minimizes / stops\r\n"
     "up_at_top=maximize\r\n"
     "down_at_bottom=minimize\r\n"
     "; Largest combination, in cells per axis. 2 = singles, pairs and 2x2 blocks. 3 also allows full rows of 3.\r\n"
@@ -67,6 +72,8 @@ static const char* kDefaultIni =
     "remember_app_zones=1\r\n"
     "; While dragging a window, the right mouse button shows the zones; drop to snap\r\n"
     "drag_snap=1\r\n"
+    "; Letting go of a dragged window snaps it into the closest zone (no right-click needed)\r\n"
+    "snap_on_release=0\r\n"
     "; Zone snapping: the area that snaps to two zones (gap) or four (corner) reaches this many px into the zones\r\n"
     "snap_area=1\r\n"
     "snap_area_px=20\r\n"
@@ -120,6 +127,7 @@ static void LoadConfig() {
     Config c;
     c.enabled = GetPrivateProfileIntW(L"tes", L"enabled", 1, g_iniPath.c_str()) != 0;
     c.edgeH =Lower(IniStr(L"edge_horizontal", L"monitor"));
+    c.edgeV = Lower(IniStr(L"edge_vertical", L"monitor"));
     c.upAtTop = Lower(IniStr(L"up_at_top", L"maximize"));
     c.downAtBottom = Lower(IniStr(L"down_at_bottom", L"minimize"));
     c.maxSpan = std::max(1, (int)GetPrivateProfileIntW(L"tes", L"max_span", 2, g_iniPath.c_str()));
@@ -144,6 +152,7 @@ static void LoadConfig() {
     c.snapNew = GetPrivateProfileIntW(L"tes", L"snap_new_windows", 1, g_iniPath.c_str()) != 0;
     c.rememberZones = GetPrivateProfileIntW(L"tes", L"remember_app_zones", 1, g_iniPath.c_str()) != 0;
     c.dragSnap = GetPrivateProfileIntW(L"tes", L"drag_snap", 1, g_iniPath.c_str()) != 0;
+    c.snapOnRelease = GetPrivateProfileIntW(L"tes", L"snap_on_release", 0, g_iniPath.c_str()) != 0;
     c.snapArea = GetPrivateProfileIntW(L"tes", L"snap_area", 1, g_iniPath.c_str()) != 0;
     c.gapDrag = GetPrivateProfileIntW(L"tes", L"gap_drag", 1, g_iniPath.c_str()) != 0;
     std::wstring edge = Lower(Trim(IniStr(L"edge_resize", L"")));
@@ -555,20 +564,60 @@ int CurrentCombo(HWND w, const MonCtx& m) {
     return -1;
 }
 
-static MonCtx* Neighbor(const MonCtx& from, Dir d) {
-    MonCtx* best = nullptr;
-    long long bestScore = LLONG_MAX;
-    long long fx = (from.full.left + from.full.right) / 2, fy = (from.full.top + from.full.bottom) / 2;
-    for (auto& m : g_mons) {
-        if (&m == &from || !m.ok) continue;
-        long long x = (m.full.left + m.full.right) / 2, y = (m.full.top + m.full.bottom) / 2;
-        long long along = d == Dir::Right ? x - fx : d == Dir::Left ? fx - x : d == Dir::Down ? y - fy : fy - y;
-        long long across = (d == Dir::Left || d == Dir::Right) ? std::llabs(y - fy) : std::llabs(x - fx);
-        if (along <= 0) continue;
-        long long score = along + 2 * across;
-        if (score < bestScore) { bestScore = score; best = &m; }
+// Index of the monitor next to `m` in direction d, from the real display arrangement.
+static int NeighborIndex(const MonCtx& m, Dir d) {
+    std::vector<RECT> rects;
+    rects.reserve(g_mons.size());
+    int index = -1;
+    for (size_t i = 0; i < g_mons.size(); ++i) {
+        rects.push_back(g_mons[i].full);
+        if (&g_mons[i] == &m) index = (int)i;
     }
-    return best;
+    return NeighborMonitor(rects, index, d);
+}
+
+static int MapCoord(int v, int f0, int f1, int t0, int t1) {
+    return t0 + MulDiv(v - f0, std::max(1, t1 - t0), std::max(1, f1 - f0));
+}
+
+// Keeps the window's relative position and size inside another monitor's work area.
+static RECT MapToWork(const RECT& r, const RECT& from, const RECT& to) {
+    int w = MulDiv(r.right - r.left, std::max(1L, to.right - to.left), std::max(1L, from.right - from.left));
+    int h = MulDiv(r.bottom - r.top, std::max(1L, to.bottom - to.top), std::max(1L, from.bottom - from.top));
+    w = std::clamp(w, 120, (int)(to.right - to.left));
+    h = std::clamp(h, 90, (int)(to.bottom - to.top));
+    int x = MapCoord(r.left, from.left, from.right, to.left, to.right);
+    int y = MapCoord(r.top, from.top, from.bottom, to.top, to.bottom);
+    x = std::clamp(x, (int)to.left, (int)(to.right - w));
+    y = std::clamp(y, (int)to.top, (int)(to.bottom - h));
+    return RECT{ x, y, x + w, y + h };
+}
+
+// Moves the window to the monitor next to `m` in direction d, when the display arrangement has
+// one. n0..n1 is the window's normalized span across the direction of travel.
+static bool HopMonitor(HWND w, const MonCtx& m, Dir d, double n0, double n1) {
+    bool horiz = d == Dir::Left || d == Dir::Right;
+    if (horiz ? g_cfg.edgeH != L"monitor" : g_cfg.edgeV != L"monitor") return false;
+    int next = NeighborIndex(m, d);
+    if (next < 0) return false;
+    const MonCtx& nm = g_mons[next];
+    if (nm.ok) {
+        int t = EntryCombo(nm.grid, d, n0, n1);
+        if (t >= 0) {
+            const Combo& c = nm.grid.combos[t];
+            PlaceWindow(w, c.actual);
+            MarkSnapped(w, nm, c);
+            Flash(c.actual);
+            return true;
+        }
+    }
+    // That monitor has no layout: move the window there as a plain window instead of swallowing
+    // the key. A maximized window stays maximized on the new monitor.
+    bool maximized = IsZoomed(w) != 0;
+    if (maximized) ShowWindow(w, SW_RESTORE);
+    PlaceWindow(w, MapToWork(VisualRect(w), m.work, nm.work));
+    if (maximized) ShowWindow(w, SW_MAXIMIZE);
+    return true;
 }
 
 static void SendDummyKey() {
@@ -583,30 +632,36 @@ static void SendDummyKey() {
 static void HandleSnap(HWND w, Dir d, bool jump) {
     if (!ShouldHandle(w)) return;
     MonCtx* m = CtxForWindow(w);
-    MonCtx* tm = m;
     int cur = CurrentCombo(w, *m);
     int target = -1;
 
     if (IsZoomed(w)) {
-        if (d == Dir::Up) return;
-        if (d == Dir::Down) target = cur >= 0 ? cur : ZoneComboAt(m->grid, POINT{ (m->work.left + m->work.right) / 2, (m->work.top + m->work.bottom) / 2 });
-    }
-    if (target < 0 && cur < 0) {
+        // A maximized window touches every edge of its monitor, whatever the layout shape.
+        if (d == Dir::Up) {
+            HopMonitor(w, *m, d, 0.0, 1.0);  // to a monitor above, if there is one; else stay maximized
+            return;
+        }
+        if (d == Dir::Down) {
+            if (HopMonitor(w, *m, d, 0.0, 1.0)) return;
+            if (g_cfg.downAtBottom == L"minimize") ShowWindow(w, SW_MINIMIZE);
+            return;
+        }
+        if (g_cfg.edgeH == L"stop") return;
+        if (g_cfg.edgeH == L"monitor" && HopMonitor(w, *m, d, 0.0, 1.0)) return;
+        target = EntryCombo(m->grid, d, 0.0, 1.0);  // no monitor there: the outermost zone of this layout
+    } else if (cur < 0) {
         RECT r = VisualRect(w);
         target = ZoneComboAt(m->grid, POINT{ (r.left + r.right) / 2, (r.top + r.bottom) / 2 });
-    } else if (target < 0) {
+    } else {
         target = StepCombo(m->grid, cur, d, jump);
         if (target < 0) {
             bool horiz = d == Dir::Left || d == Dir::Right;
             double n0, n1;
             CrossSpan(m->grid, cur, d, n0, n1);
-            if (horiz && g_cfg.edgeH == L"monitor") {
-                if (MonCtx* nm = Neighbor(*m, d)) {
-                    tm = nm;
-                    target = EntryCombo(nm->grid, d, n0, n1);
-                }
-            } else if (horiz && g_cfg.edgeH == L"wrap") {
+            if (horiz && g_cfg.edgeH == L"wrap") {
                 target = EntryCombo(m->grid, d, n0, n1);
+            } else if (HopMonitor(w, *m, d, n0, n1)) {
+                return;
             } else if (d == Dir::Up && g_cfg.upAtTop == L"maximize") {
                 ShowWindow(w, SW_MAXIMIZE);
                 return;
@@ -617,9 +672,9 @@ static void HandleSnap(HWND w, Dir d, bool jump) {
         }
     }
     if (target < 0) return;
-    const Combo& c = tm->grid.combos[target];
+    const Combo& c = m->grid.combos[target];
     PlaceWindow(w, c.actual);
-    MarkSnapped(w, *tm, c);
+    MarkSnapped(w, *m, c);
     Flash(c.actual);
 }
 
@@ -779,9 +834,12 @@ static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LON
 static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && g_cfg.enabled && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
         auto* k = (KBDLLHOOKSTRUCT*)lp;
-        if (k->vkCode == VK_ESCAPE && GapDragActive()) {
-            PostMessageW(g_hwnd, WM_APP_GAP_TEST, 0, 3);  // cancel the gap drag; the key goes nowhere else
-            return 1;
+        if (k->vkCode == VK_ESCAPE) {
+            if (GapDragActive()) {
+                PostMessageW(g_hwnd, WM_APP_GAP_TEST, 0, 3);  // cancel the gap drag; the key goes nowhere else
+                return 1;
+            }
+            DragSnapCancel();  // a drop after Escape doesn't snap; a stale Escape state before the drag doesn't matter
         }
         auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
         int dir = -1;
@@ -823,6 +881,12 @@ static std::string DumpText() {
         for (wchar_t c : m.device) dev += (char)c;
         o << "monitor " << dev << "  " << m.name << " / " << m.instance << "\r\n";
         o << "  work area " << RectStr(m.work) << "\r\n";
+        auto nb = [&](Dir d) -> std::string {
+            int i = NeighborIndex(m, d);
+            return i < 0 ? "-" : g_mons[i].name + " (" + std::to_string(g_mons[i].number) + ")";
+        };
+        o << "  neighbours: left " << nb(Dir::Left) << ", right " << nb(Dir::Right) << ", up " << nb(Dir::Up)
+          << ", down " << nb(Dir::Down) << "\r\n";
         o << "  layout: " << (m.layoutName.empty() ? "-" : m.layoutName) << "  [" << m.status << "]\r\n";
         for (auto& z : m.zones) o << "  zone " << z.id << ": " << RectStr(z.actual) << "\r\n";
         o << "  " << m.grid.combos.size() << " combinations:\r\n";
@@ -895,6 +959,11 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_RESIZE_TEST:
         if (wp == 0) GapResizeStart((HWND)lp);
         else GapResizeEnd((HWND)lp);
+        return 0;
+    case WM_APP_HITTEST:
+        return PointerOnEdge((HWND)lp) ? 1 : 0;
+    case WM_APP_AUTOSNAP_TEST:
+        DragSnapReleaseTest((HWND)lp);
         return 0;
     case WM_APP_GAP_TEST:
         return GapDragTest((int)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) });

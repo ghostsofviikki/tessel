@@ -21,7 +21,7 @@ enum Id {
     ID_CUSTOM = 200,       // + custom layout index
     ID_TEMPLATE = 500,     // + template index
     ID_EDIT = 700, ID_NEW, ID_SHOW, ID_COLOR,
-    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC,
+    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC, ID_T_SNAPRELEASE,
     ID_SEG_EDGE = 800,     // + option (groups of 10)
     ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830, ID_SEG_EDGES = 840,
     ID_LINK_INI = 900, ID_LINK_FOLDER,
@@ -155,7 +155,7 @@ std::vector<Widget> Build() {
         add(R(40, 726, 480, 22), ID_NONE, W_DIM, HotkeyLabel(g_cfg.organizeHotkey) + L" puts every open window into the zones (or use the tray menu)");
 
     // Right card: appearance, behavior and mouse.
-    const int x = 576, cw = 192, row = 36;  // right column starts at x and is 384 wide; segmented controls are cw wide
+    const int x = 576, cw = 192, row = 34;  // right column starts at x and is 384 wide; segmented controls are cw wide
     int y = 36;
     auto label = [&](const wchar_t* t, int width = 330) { add(R(x, y, width, row), ID_NONE, W_TEXT, t); };
     auto section = [&](const wchar_t* t) {
@@ -188,12 +188,15 @@ std::vector<Widget> Build() {
     toggle(L"Win+Alt+Arrow jumps a whole zone", ID_T_ALTJUMP, g_cfg.altJump);
     seg(L"At the screen edge", ID_SEG_EDGE, { L"Monitor", L"Wrap", L"Stop" },
         g_cfg.edgeH == L"wrap" ? 1 : g_cfg.edgeH == L"stop" ? 2 : 0);
-    seg(L"Win+Up at the top", ID_SEG_UP, { L"Maximize", L"Nothing" }, g_cfg.upAtTop == L"maximize" ? 0 : 1);
-    seg(L"Win+Down at the bottom", ID_SEG_DOWN, { L"Minimize", L"Nothing" }, g_cfg.downAtBottom == L"minimize" ? 0 : 1);
+    seg(L"Win+Up at the top", ID_SEG_UP, { L"Monitor", L"Maximize", L"Nothing" },
+        g_cfg.edgeV == L"monitor" ? 0 : g_cfg.upAtTop == L"maximize" ? 1 : 2);
+    seg(L"Win+Down at the bottom", ID_SEG_DOWN, { L"Monitor", L"Minimize", L"Nothing" },
+        g_cfg.edgeV == L"monitor" ? 0 : g_cfg.downAtBottom == L"minimize" ? 1 : 2);
     seg(L"Largest combination", ID_SEG_SPAN, { L"2 × 2", L"3 wide" }, g_cfg.maxSpan >= 3 ? 1 : 0);
     y += 10;
     section(L"Mouse");
     toggle(L"Drag + right-click snaps to zones", ID_T_DRAG, g_cfg.dragSnap);
+    toggle(L"Snap a dragged window on release", ID_T_SNAPRELEASE, g_cfg.snapOnRelease);
     toggle(L"Drag between windows to resize", ID_T_GAP, g_cfg.gapDrag);
     seg(L"Dragging a window edge", ID_SEG_EDGES, { L"Snap", L"Lines", L"Off" }, g_cfg.edgeResize == 1 ? 0 : g_cfg.edgeResize == 2 ? 1 : 2);
     // Zone snapping: how far the two/four-zone area reaches into the zones, plus its on/off switch.
@@ -396,6 +399,7 @@ void Click(int id) {
     else if (id == ID_T_ALTJUMP) SetSetting(L"alt_jump", g_cfg.altJump ? L"0" : L"1");
     else if (id == ID_T_NEWWIN) SetSetting(L"snap_new_windows", g_cfg.snapNew ? L"0" : L"1");
     else if (id == ID_T_DRAG) SetSetting(L"drag_snap", g_cfg.dragSnap ? L"0" : L"1");
+    else if (id == ID_T_SNAPRELEASE) SetSetting(L"snap_on_release", g_cfg.snapOnRelease ? L"0" : L"1");
     else if (id == ID_T_GAP) SetSetting(L"gap_drag", g_cfg.gapDrag ? L"0" : L"1");
     else if (id >= ID_SEG_EDGES && id < ID_SEG_EDGES + 3) {
         static const wchar_t* modes[] = { L"snap", L"line", L"off" };
@@ -409,8 +413,18 @@ void Click(int id) {
         static const wchar_t* edge[] = { L"monitor", L"wrap", L"stop" };
         SetSetting(L"edge_horizontal", edge[id - ID_SEG_EDGE]);
     }
-    else if (id >= ID_SEG_UP && id < ID_SEG_UP + 2) SetSetting(L"up_at_top", id == ID_SEG_UP ? L"maximize" : L"stop");
-    else if (id >= ID_SEG_DOWN && id < ID_SEG_DOWN + 2) SetSetting(L"down_at_bottom", id == ID_SEG_DOWN ? L"minimize" : L"stop");
+    else if (id >= ID_SEG_UP && id < ID_SEG_UP + 3) {
+        int pick = id - ID_SEG_UP;  // Monitor | Maximize | Nothing
+        WritePrivateProfileStringW(L"tes", L"edge_vertical", pick ? L"off" : L"monitor", g_iniPath.c_str());
+        WritePrivateProfileStringW(L"tes", L"up_at_top", pick == 1 ? L"maximize" : L"stop", g_iniPath.c_str());
+        Reload();
+    }
+    else if (id >= ID_SEG_DOWN && id < ID_SEG_DOWN + 3) {
+        int pick = id - ID_SEG_DOWN;  // Monitor | Minimize | Nothing
+        WritePrivateProfileStringW(L"tes", L"edge_vertical", pick ? L"off" : L"monitor", g_iniPath.c_str());
+        WritePrivateProfileStringW(L"tes", L"down_at_bottom", pick == 1 ? L"minimize" : L"stop", g_iniPath.c_str());
+        Reload();
+    }
     else if (id >= ID_SEG_SPAN && id < ID_SEG_SPAN + 2) SetSetting(L"max_span", id == ID_SEG_SPAN ? L"2" : L"3");
     else if (id == ID_LINK_INI) ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + g_iniPath + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
     else if (id == ID_LINK_FOLDER) ShellExecuteW(nullptr, L"open", g_cfg.layoutsDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);

@@ -9,12 +9,12 @@
   if it points at this install.
 
   Build (from the installer\ folder):
-    wix build tes.wxs -dcl high -ext ..\.wix\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll -o dist\Tes-1.0.0.x64.msi
-  Install: msiexec /i Tes-1.0.0.x64.msi /qn
+    wix build tes.wxs -dcl high -ext ..\.wix\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll -o dist\Tes-1.1.0.x64.msi
+  Install: msiexec /i Tes-1.1.0.x64.msi /qn
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Tes"
-           Version="1.0.0"
+           Version="1.1.0"
            UpgradeCode="909DA51A-81A0-4291-909A-1B4F40D5AC99"
            Manufacturer="Tes"
            Scope="perUser"
@@ -71,7 +71,7 @@
                   ExeCommand="powershell.exe -NoProfile -ExecutionPolicy Bypass -File [bin_CleanupAutostart] -InstallDir [INSTALLFOLDER]"
                   Return="ignore" />
     <InstallExecuteSequence>
-      <Custom Action="act_CleanupAutostart" After="InstallFiles" />
+      <Custom Action="act_CleanupAutostart" After="InstallFiles" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
 
     <Feature Id="feat_Main" Title="Tes" Description="Zone snapping for Windows"

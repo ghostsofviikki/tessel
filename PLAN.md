@@ -59,12 +59,15 @@ The LDN2416 (2x3) has 5x3 = 15 states: 6 single zones, 4 horizontal pairs, 3 ver
 - **Finding the current state:** Tes doesn't trust stored state. On every keypress it finds the combination that best matches the window's current rectangle (by overlap). So it keeps working if you moved the window with the mouse. A per-window hint (`SetProp`) only breaks ties.
 - **Window not snapped:** the first press snaps it to the single zone under the window's center.
 - **At an edge** (configurable):
-  - Left/Right: go to the next monitor's first or last column (default), wrap around, or stop.
-  - Up at the top: maximize. Down at the bottom: pass through to Windows (minimize).
+  - Left/Right: go to the monitor placed on that side in Windows display settings (default), wrap around, or stop.
+  - Up/Down: go to the monitor placed above/below, in the same way. With no monitor there, Win+Up maximizes and Win+Down minimizes.
+  - A monitor is a neighbour only when it lies beyond that edge and overlaps the current one on the other axis, so a monitor that is only diagonally placed or touches a corner is never picked by mistake.
+  - A neighbour without a layout still gets the window (as a normal window, keeping its share of the screen) instead of the key doing nothing.
+  - A maximized window counts as touching every edge.
 - **Optional Win+Alt+Arrow:** jump a whole cell (zone 0 → zone 2) in one press, skipping the pair in between. Win+Ctrl+Arrow is not used because Windows uses it to switch virtual desktops.
 - **Settings:** max span per axis (default 2; set 3 to also allow a full row on the 2x3), and which spans are allowed.
 - **Merged cells and canvas layouts:** Tes builds a grid from every distinct zone edge. It only offers rectangles that are exactly a union of whole zones. This works for grid layouts with merged cells and for canvas layouts with no overlaps.
-- Win+Shift+Arrow (move to another monitor) is left to Windows.
+- Win+Shift+Arrow is left to Windows. It only moves left/right, so Tes handles up/down itself.
 
 ## 3. The program
 

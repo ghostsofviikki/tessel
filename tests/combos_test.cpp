@@ -203,6 +203,54 @@ int main() {
         CHECK(corner.col == 1 && corner.row == 1);
     }
 
+    // Monitor neighbours follow the real display arrangement: laptop to the left, a taller
+    // primary to its right, and a third monitor below the primary, aligned with its left edge.
+    {
+        std::vector<RECT> mons = {
+            RECT{ -2880, 0, 0, 1800 },     // 1: laptop
+            RECT{ 0, 0, 3840, 2160 },      // 3: primary
+            RECT{ 0, 2160, 2880, 3960 },   // 2: below the primary
+        };
+        CHECK(NeighborMonitor(mons, 0, Dir::Right) == 1);
+        CHECK(NeighborMonitor(mons, 0, Dir::Left) == -1);
+        CHECK(NeighborMonitor(mons, 0, Dir::Down) == -1);  // 2 only touches 1 at the corner
+        CHECK(NeighborMonitor(mons, 0, Dir::Up) == -1);
+        CHECK(NeighborMonitor(mons, 1, Dir::Left) == 0);
+        CHECK(NeighborMonitor(mons, 1, Dir::Right) == -1);
+        CHECK(NeighborMonitor(mons, 1, Dir::Up) == -1);
+        CHECK(NeighborMonitor(mons, 1, Dir::Down) == 2);
+        CHECK(NeighborMonitor(mons, 2, Dir::Up) == 1);
+        CHECK(NeighborMonitor(mons, 2, Dir::Left) == -1);  // diagonal: corner only
+        CHECK(NeighborMonitor(mons, 2, Dir::Right) == -1);
+        CHECK(NeighborMonitor(mons, 2, Dir::Down) == -1);
+
+        // A monitor placed partly below another one is a neighbour down, and back up.
+        std::vector<RECT> offset = { RECT{ 0, 0, 1920, 1080 }, RECT{ 800, 1080, 2720, 2160 } };
+        CHECK(NeighborMonitor(offset, 0, Dir::Down) == 1);
+        CHECK(NeighborMonitor(offset, 1, Dir::Up) == 0);
+        CHECK(NeighborMonitor(offset, 1, Dir::Left) == -1);
+
+        // Gaps between displays still count, and the nearest monitor wins.
+        std::vector<RECT> gap = { RECT{ 0, 0, 1920, 1080 }, RECT{ 1930, 0, 3850, 1080 }, RECT{ 3860, 0, 5780, 1080 } };
+        CHECK(NeighborMonitor(gap, 0, Dir::Right) == 1);
+        CHECK(NeighborMonitor(gap, 2, Dir::Left) == 1);
+        CHECK(NeighborMonitor(gap, 1, Dir::Right) == 2);
+        CHECK(NeighborMonitor(gap, 0, Dir::Left) == -1);
+
+        // A 2x2 block: the monitor directly below/right wins over the diagonal one.
+        std::vector<RECT> block = { RECT{ 0, 0, 1920, 1080 }, RECT{ 1920, 0, 3840, 1080 },
+                                    RECT{ 0, 1080, 1920, 2160 }, RECT{ 1920, 1080, 3840, 2160 } };
+        CHECK(NeighborMonitor(block, 0, Dir::Down) == 2);
+        CHECK(NeighborMonitor(block, 1, Dir::Down) == 3);
+        CHECK(NeighborMonitor(block, 0, Dir::Right) == 1);
+        CHECK(NeighborMonitor(block, 2, Dir::Right) == 3);
+
+        // Entering a stacked monitor from above/below keeps the horizontal position.
+        ComboGrid lower = BuildCombos(GridZones(EvenGrid(1, 2), RECT{ 0, 1080, 1920, 2160 }, 0), 2);
+        CHECK(Zones(lower, EntryCombo(lower, Dir::Up, 0.6, 1.0)) == "1");
+        CHECK(Zones(lower, EntryCombo(lower, Dir::Down, 0.0, 0.4)) == "0");
+    }
+
     // Mapping windows from an old layout to a new one.
     {
         RECT work{ 0, 0, 2880, 1704 };
