@@ -830,8 +830,10 @@ void OrganizeAll() {
     }
     std::vector<OrganizeWindow> wins;
     EnumWindows(OrganizeProc, (LPARAM)&wins);
-    std::vector<std::vector<char>> used(g_mons.size());
-    for (size_t i = 0; i < g_mons.size(); ++i) used[i].assign(g_mons[i].grid.combos.size(), 0);
+    // The actual rect of every window placed so far, per monitor. Combinations overlap each other
+    // (a 2x2 block covers the zones inside it), so a combination is only free when its rect does not
+    // overlap one of these — tracking used combination indices alone would let two windows overlap.
+    std::vector<std::vector<RECT>> placed(g_mons.size());
     struct Placement { size_t mon = SIZE_MAX; int combo = -1; };
     std::vector<Placement> plan(wins.size());
 
@@ -850,7 +852,7 @@ void OrganizeAll() {
         for (size_t j = 0; j < p.size(); ++j) {
             if (p[j] < 0) continue;
             plan[index[j]] = Placement{ mi, p[j] };
-            used[mi][p[j]] = 1;
+            placed[mi].push_back(g_mons[mi].grid.combos[p[j]].actual);
         }
     }
 
@@ -872,8 +874,10 @@ void OrganizeAll() {
         for (size_t mi = 0; mi < g_mons.size(); ++mi) {
             if (!g_mons[mi].ok) continue;
             for (int k = 0; k < (int)g_mons[mi].grid.combos.size(); ++k) {
-                if (used[mi][k]) continue;
                 const RECT& r = g_mons[mi].grid.combos[k].actual;
+                bool clash = false;
+                for (const RECT& p : placed[mi]) if (RectsOverlap(r, p)) { clash = true; break; }
+                if (clash) continue;  // would overlap a window already placed on this monitor
                 double fit = SizeFit(wins[i].rect, r);
                 long long dx = (long long)((r.left + r.right) / 2) - wc.x, dy = (long long)((r.top + r.bottom) / 2) - wc.y;
                 long long dist = dx * dx + dy * dy;
@@ -884,7 +888,7 @@ void OrganizeAll() {
         }
         if (bestCombo >= 0) {
             plan[i] = Placement{ bestMon, bestCombo };
-            used[bestMon][bestCombo] = 1;
+            placed[bestMon].push_back(g_mons[bestMon].grid.combos[bestCombo].actual);
         }
     }
 

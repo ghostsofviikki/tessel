@@ -223,33 +223,52 @@ double SizeFit(const RECT& a, const RECT& b) {
     return uni > 0 ? (double)inter / (double)uni : 0.0;
 }
 
+bool RectsOverlap(const RECT& a, const RECT& b) {
+    long long w = (long long)std::min(a.right, b.right) - (long long)std::max(a.left, b.left);
+    long long h = (long long)std::min(a.bottom, b.bottom) - (long long)std::max(a.top, b.top);
+    return w > 0 && h > 0;
+}
+
 std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows) {
     std::vector<int> out(windows.size(), -1);
     if (g.combos.empty()) return out;
-    std::vector<char> used(g.combos.size(), 0);
+    // The actual rects placed so far. Combinations overlap each other (a 2x2 block covers the zones
+    // inside it), so a window may only take a combination whose rect is free of these — otherwise two
+    // windows would land on top of each other even though they hold different combination indices.
+    std::vector<RECT> placed;
+    auto isFree = [&](const RECT& r) {
+        for (const RECT& p : placed) if (RectsOverlap(r, p)) return false;
+        return true;
+    };
+    // Biggest first: it finds a combination of its size before the small ones take the singles.
+    std::vector<size_t> order(windows.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return Area(windows[a].rect) > Area(windows[b].rect); });
+
+    // Windows already snapped keep their combination, as long as it does not overlap a placed one.
     std::vector<size_t> todo;
-    for (size_t i = 0; i < windows.size(); ++i) {
+    for (size_t i : order) {
         int k = windows[i].keep;
-        if (k >= 0 && k < (int)g.combos.size() && !used[k]) {  // already snapped: leave it there
-            used[k] = 1;
+        if (k >= 0 && k < (int)g.combos.size() && isFree(g.combos[k].actual)) {  // already snapped: leave it there
             out[i] = k;
+            placed.push_back(g.combos[k].actual);
         } else {
             todo.push_back(i);
         }
     }
-    // Biggest first: it finds a combination of its size before the small ones take the singles.
-    std::stable_sort(todo.begin(), todo.end(), [&](size_t a, size_t b) { return Area(windows[a].rect) > Area(windows[b].rect); });
+    // The rest take the free combination that matches their rect best.
     for (size_t i : todo) {
         int best = -1;
         double bestIoU = -1;
         for (int k = 0; k < (int)g.combos.size(); ++k) {
-            if (used[k]) continue;
-            double v = IoU(g.combos[k].actual, windows[i].rect);
+            const RECT& r = g.combos[k].actual;
+            if (!isFree(r)) continue;
+            double v = IoU(r, windows[i].rect);
             if (v > bestIoU) { bestIoU = v; best = k; }
         }
-        if (best < 0) continue;  // no combination left: this window stays where it is
-        used[best] = 1;
+        if (best < 0) continue;  // no free combination: this window stays where it is
         out[i] = best;
+        placed.push_back(g.combos[best].actual);
     }
     return out;
 }

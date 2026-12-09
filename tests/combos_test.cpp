@@ -276,14 +276,22 @@ int main() {
         CHECK(map(shorter, "1,3") == "1,3");
     }
 
-    // One press organize: every window gets a combination of its own, best fit.
+    // One press organize: every window gets a combination of its own, and no two windows overlap.
     {
         RECT work{ 0, 0, 2880, 1704 };
         ComboGrid g = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);  // zones 0 1 / 2 3
         CHECK(g.combos.size() == 9);
-        int q0 = ByZones(g, "0"), q1 = ByZones(g, "1"), q2 = ByZones(g, "2"), q3 = ByZones(g, "3");
-        RECT z0 = g.combos[q0].actual, z1 = g.combos[q1].actual, z2 = g.combos[q2].actual;
+        int q0 = ByZones(g, "0"), q2 = ByZones(g, "2"), q3 = ByZones(g, "3");
+        RECT z0 = g.combos[q0].actual, z2 = g.combos[q2].actual, z3 = g.combos[q3].actual;
         RECT top = g.combos[ByZones(g, "0,1")].actual;
+        // No two placed combinations may overlap (a block covers the zones inside it).
+        auto noOverlap = [&](const std::vector<int>& plan) {
+            for (size_t a = 0; a < plan.size(); ++a) {
+                if (plan[a] < 0) continue;
+                for (size_t b = a + 1; b < plan.size(); ++b)
+                    if (plan[b] >= 0) CHECK(!RectsOverlap(g.combos[plan[a]].actual, g.combos[plan[b]].actual));
+            }
+        };
         // Nothing to place.
         CHECK(AssignToGrid(g, {}).empty());
         // A window that is already snapped keeps its combination...
@@ -292,23 +300,26 @@ int main() {
         // ...and a floating window takes the zone it sits on.
         plan = AssignToGrid(g, { { z2, -1 } });
         CHECK(plan.size() == 1 && plan[0] == q2);
-        // A wide window takes the top pair before the singles are used up.
-        plan = AssignToGrid(g, { { top, -1 }, { z0, -1 }, { z1, -1 }, { z2, -1 } });
-        CHECK(plan.size() == 4 && Zones(g, plan[0]) == "0,1");
-        CHECK(plan[1] == q0 && plan[2] == q1 && plan[3] == q2);
-        // Ten windows on nine combinations: nine are placed, the last one is left alone.
+        // A wide window takes the top pair; the bottom-row windows keep their own zones.
+        plan = AssignToGrid(g, { { top, -1 }, { z2, -1 }, { z3, -1 } });
+        CHECK(plan.size() == 3 && Zones(g, plan[0]) == "0,1" && plan[1] == q2 && plan[2] == q3);
+        noOverlap(plan);
+        // Ten windows on four zones: only four fit without overlapping, the rest are left alone.
         std::vector<WindowTarget> many;
         for (int i = 0; i < 10; ++i) many.push_back({ RECT{ 10 + i, 10 + i, 200 + i, 200 + i }, -1 });
         plan = AssignToGrid(g, many);
-        int placed = 0;
-        for (int k : plan) placed += k >= 0 ? 1 : 0;
-        CHECK(plan.size() == 10 && placed == 9);
+        int placedCount = 0;
+        for (int k : plan) placedCount += k >= 0 ? 1 : 0;
+        CHECK(plan.size() == 10 && placedCount == 4);
+        noOverlap(plan);
         // Two windows claiming the same combination: the second one moves to a free one.
-        plan = AssignToGrid(g, { { z0, q0 }, { g.combos[q3].actual, q0 } });
+        plan = AssignToGrid(g, { { z0, q0 }, { z3, q0 } });
         CHECK(plan[0] == q0 && plan[1] >= 0 && plan[1] != q0);
-        // The largest window is matched first, so the small one doesn't take its combination.
+        noOverlap(plan);
+        // The largest window is matched first and keeps the pair; the small one takes a free zone.
         plan = AssignToGrid(g, { { z0, -1 }, { top, -1 } });
-        CHECK(Zones(g, plan[1]) == "0,1" && plan[0] == q0);
+        CHECK(Zones(g, plan[1]) == "0,1" && plan[0] >= 0 && plan[0] != plan[1]);
+        noOverlap(plan);
     }
 
     // Save / apply round trip on a temp copy of FancyZones-style files.

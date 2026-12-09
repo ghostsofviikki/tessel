@@ -43,10 +43,14 @@ int MatchCombo(const ComboGrid& g, const RECT& r, double* iou = nullptr);
 // over their union. Used when a window is placed on a different monitor than it is now, where the
 // position-based IoU would always be ~0.
 double SizeFit(const RECT& a, const RECT& b);
-// One-press organize of every open window: each window gets a combination of its own. A window
-// that already sits in one (keep >= 0) keeps it; the rest are matched largest first, each taking
-// the free combination that overlaps its rect most. The result has one combo index per window,
-// -1 for a window that is left as it is (every combination already taken).
+// True when two rects share more than an edge — a positive-area overlap.
+bool RectsOverlap(const RECT& a, const RECT& b);
+// One-press organize of every open window: each window gets a combination of its own, and no two
+// windows' combinations overlap. Combinations overlap each other (a 2x2 block covers the zones
+// inside it), so a window only takes a combination whose rect is free of the ones already placed.
+// A window that already sits in one (keep >= 0) keeps it when that is still possible; the rest are
+// matched largest first. The result has one combo index per window, -1 for a window that is left
+// as it is (no combination is free without overlapping one already taken).
 struct WindowTarget { RECT rect; int keep = -1; };
 std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows);
 // The combination in `to` that corresponds to combination idx of `from` after a layout change:
