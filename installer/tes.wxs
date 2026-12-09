@@ -1,20 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Tes — per-user Windows installer (WiX v7, builds a native x64 .msi).
+  Tes — per-user Windows installer (WiX v7).
 
   Installs to %LOCALAPPDATA%\Programs\Tes so the app can write its tes.ini
   next to the exe without admin rights. User data (layouts, history.ini)
   lives in %LOCALAPPDATA%\Tes and is preserved across upgrades/uninstalls.
-  On uninstall, the app's own autostart Run-key value is removed — but only
-  if it points at this install.
+  On uninstall, tes.exe removes the autostart Run value through its
+  cleanup-uninstall switch, but only if it points at this install.
+
+  The 1.0.0 release used Inno Setup. Its "Programs and Features" entry cannot
+  be upgraded by an MSI, so installing this package removes that entry (and the
+  Inno uninstaller files) as well; otherwise the old dead entry would sit next
+  to the MSI one forever. Removing the HKLM entry needs an elevated install.
 
   Build (from the installer\ folder):
-    wix build tes.wxs -dcl high -ext ..\.wix\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll -o dist\Tes-1.1.0.x64.msi
-  Install: msiexec /i Tes-1.1.0.x64.msi /qn
+    wix build tes.wxs -dcl high -ext ..\.wix\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll -o dist\Tes-1.1.1.msi
+  Install: msiexec /i Tes-1.1.1.msi /qn
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Tes"
-           Version="1.1.0"
+           Version="1.1.1"
            UpgradeCode="909DA51A-81A0-4291-909A-1B4F40D5AC99"
            Manufacturer="Tes"
            Scope="perUser"
@@ -22,7 +27,10 @@
 
     <Media Id="1" EmbedCab="yes" Cabinet="product.cab" />
 
+    <!-- AllowSameVersionUpgrades lets a rebuilt MSI replace the previous build
+         instead of registering a second product with the same version. -->
     <MajorUpgrade AllowDowngrades="no"
+                  AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
 
     <!-- App files -->
@@ -30,7 +38,11 @@
       <Directory Id="ProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="Tes">
           <Component Id="cmp_TesExe" Guid="31C738A1-3937-48EB-9311-117EBB1EDAA0">
-            <File Source="..\bin\tes.exe" KeyPath="yes" />
+            <File Id="fil_TesExe" Source="..\bin\tes.exe" KeyPath="yes" />
+            <!-- Left behind by the Inno Setup uninstaller; tes.ini is user data. -->
+            <RemoveFile Id="rm_UninsExe" Name="unins000.exe" On="install" />
+            <RemoveFile Id="rm_UninsDat" Name="unins000.dat" On="install" />
+            <RemoveFile Id="rm_UninsMsg" Name="unins000.msg" On="install" />
           </Component>
           <Component Id="cmp_TesReadme" Guid="F707B4C6-072D-4DE0-8BDD-960BA6F91D3E">
             <File Source="..\README.md" Name="README.txt" />
@@ -48,7 +60,7 @@
         </Component>
         <Component Id="cmp_StartMenuUninstall" Guid="4FC1F08D-8830-4DE2-8EEF-F8946F5355E5">
           <Shortcut Id="lnk_StartMenuUninstall" Name="Uninstall Tes"
-                    Target="[WixStdBA.EXE]" Arguments="?" Icon="ico_Tes" />
+                    Target="[SystemFolder]msiexec.exe" Arguments="/x [ProductCode]" Icon="ico_Tes" />
         </Component>
       </Directory>
     </StandardDirectory>
@@ -64,14 +76,36 @@
     <Icon Id="ico_Tes" SourceFile="tes.ico" />
     <Property Id="ARPPRODUCTICON" Value="ico_Tes" />
 
-    <!-- Uninstall cleanup: remove the app's autostart Run value if it points here -->
-    <Binary Id="bin_CleanupAutostart" SourceFile="cleanup-autostart.ps1" />
-    <CustomAction Id="act_CleanupAutostart"
-                  BinaryRef="bin_CleanupAutostart"
-                  ExeCommand="powershell.exe -NoProfile -ExecutionPolicy Bypass -File [bin_CleanupAutostart] -InstallDir [INSTALLFOLDER]"
-                  Return="ignore" />
+    <!-- Migration from the Inno Setup build: delete the uninstall key it created.
+         The key was written by the 64-bit installer, but this package is 32-bit,
+         so both registry views are cleared. A missing key just makes reg.exe
+         fail and is ignored. -->
+    <CustomAction Id="act_RemoveLegacy64"
+                  Directory="SystemFolder"
+                  ExeCommand="&quot;[SystemFolder]reg.exe&quot; delete &quot;HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\{DEFC24C2-D201-4F13-882B-44CD795D980E}_is1&quot; /reg:64 /f"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="act_RemoveLegacy32"
+                  Directory="SystemFolder"
+                  ExeCommand="&quot;[SystemFolder]reg.exe&quot; delete &quot;HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\{DEFC24C2-D201-4F13-882B-44CD795D980E}_is1&quot; /reg:32 /f"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="act_RemoveLegacyUser"
+                  Directory="SystemFolder"
+                  ExeCommand="&quot;[SystemFolder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{DEFC24C2-D201-4F13-882B-44CD795D980E}_is1&quot; /f"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+
+    <!-- Uninstall cleanup: tes.exe removes the autostart Run value if it points here -->
+    <CustomAction Id="act_CleanupAutostart" FileRef="fil_TesExe" ExeCommand="--cleanup-uninstall"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+
     <InstallExecuteSequence>
-      <Custom Action="act_CleanupAutostart" After="InstallFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <!-- Only an elevated install may write HKLM; the per-user key is always fair game. -->
+      <Custom Action="act_RemoveLegacy64" Before="InstallFiles" Condition="Privileged" />
+      <Custom Action="act_RemoveLegacy32" Before="InstallFiles" Condition="Privileged" />
+      <Custom Action="act_RemoveLegacyUser" Before="InstallFiles" />
+      <!-- UPGRADINGPRODUCTCODE is set when the old product is removed by a major
+           upgrade; the app stays installed then, so its autostart must stay too. -->
+      <Custom Action="act_CleanupAutostart" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
 
     <Feature Id="feat_Main" Title="Tes" Description="Zone snapping for Windows"

@@ -12,5 +12,7 @@ RECT VisualRect(HWND w);  // window rect without the invisible DWM resize border
 bool PointerOnEdge(HWND w);
 void PlaceWindow(HWND w, const RECT& target);
 bool IsSelfElevated();
+// Whether the window's process runs with administrator rights (true when it can't be inspected).
+bool IsWindowElevated(HWND w);
 std::wstring ProcessName(HWND w);  // e.g. notepad.exe
 std::wstring ProcessPath(HWND w);  // full exe path

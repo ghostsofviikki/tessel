@@ -23,6 +23,8 @@ struct Config {
     bool reflow = true;
     bool snapNew = true;        // move newly opened windows into the grid
     bool rememberZones = true;  // ...into the zone that app used last
+    bool adminTask = false;      // the run-elevated logon task is registered
+    bool startWithWindows = false; // Start with Windows wanted (Run entry, or the admin task while elevated)
     bool dragSnap = true;       // drag + right button shows zones, drop snaps
     bool snapOnRelease = false; // letting go of a dragged window snaps it into the closest zone
     bool snapArea = true;       // zone snapping: the two/four-zone area reaches into the zones...
@@ -47,6 +49,8 @@ void SetSetting(const wchar_t* key, const std::wstring& value);
 void SaveZoneColor(COLORREF c);
 bool AutostartEnabled();
 void SetAutostart(bool on);
+// Restarts Tes with administrator rights (needed for elevated windows) or without them.
+void SetAdminMode(bool on);
 size_t MonitorUnderCursor();
 const CustomLayout* AppliedCustom(const MonCtx& m);
 std::wstring Widen(const std::string& s);

@@ -214,6 +214,15 @@ int MatchCombo(const ComboGrid& g, const RECT& r, double* iou) {
     return best;
 }
 
+double SizeFit(const RECT& a, const RECT& b) {
+    long long aw = std::max(0LL, (long long)a.right - a.left), ah = std::max(0LL, (long long)a.bottom - a.top);
+    long long bw = std::max(0LL, (long long)b.right - b.left), bh = std::max(0LL, (long long)b.bottom - b.top);
+    long long iw = std::min(aw, bw), ih = std::min(ah, bh);
+    long long inter = iw * ih;
+    long long uni = aw * ah + bw * bh - inter;
+    return uni > 0 ? (double)inter / (double)uni : 0.0;
+}
+
 std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows) {
     std::vector<int> out(windows.size(), -1);
     if (g.combos.empty()) return out;

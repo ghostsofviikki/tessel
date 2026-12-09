@@ -1,5 +1,6 @@
 // Tes — zone snapping with Win+Arrow half steps through zone combinations.
 #include "app.h"
+#include "admin.h"
 #include "crash.h"
 #include "dragsnap.h"
 #include "editor.h"
@@ -29,8 +30,9 @@ static constexpr UINT WM_APP_GAP_TEST = WM_APP + 6;     // test entry: wParam = 
 static constexpr UINT WM_APP_RESIZE_TEST = WM_APP + 7;  // test entry: wParam = 0 start / 1 end of an edge resize, lParam = HWND
 static constexpr UINT WM_APP_HITTEST = WM_APP + 8;      // test entry: lParam = HWND; returns 1 when the cursor is on an edge
 static constexpr UINT WM_APP_AUTOSNAP_TEST = WM_APP + 9;  // test entry: a move ended without the right button, lParam = HWND
+static constexpr UINT WM_APP_ADMIN_HINT = WM_APP + 10; // an elevated window got Win+Arrow while Tes runs normally
 static constexpr UINT_PTR TIMER_RELOAD = 1, TIMER_OVERLAY = 2;
-enum { ID_SETTINGS = 100, ID_ORGANIZE, ID_EXIT };
+enum { ID_SETTINGS = 100, ID_ORGANIZE, ID_ADMIN, ID_EXIT };
 static constexpr int HOTKEY_EDITOR = 1, HOTKEY_ORGANIZE = 2;
 
 HINSTANCE g_inst;
@@ -151,6 +153,8 @@ static void LoadConfig() {
     c.reflow = GetPrivateProfileIntW(L"tes", L"reflow_windows", 1, g_iniPath.c_str()) != 0;
     c.snapNew = GetPrivateProfileIntW(L"tes", L"snap_new_windows", 1, g_iniPath.c_str()) != 0;
     c.rememberZones = GetPrivateProfileIntW(L"tes", L"remember_app_zones", 1, g_iniPath.c_str()) != 0;
+    c.adminTask = GetPrivateProfileIntW(L"tes", L"run_as_admin", 0, g_iniPath.c_str()) != 0;
+    c.startWithWindows = GetPrivateProfileIntW(L"tes", L"start_with_windows", RunEntryExists() ? 1 : 0, g_iniPath.c_str()) != 0;
     c.dragSnap = GetPrivateProfileIntW(L"tes", L"drag_snap", 1, g_iniPath.c_str()) != 0;
     c.snapOnRelease = GetPrivateProfileIntW(L"tes", L"snap_on_release", 0, g_iniPath.c_str()) != 0;
     c.snapArea = GetPrivateProfileIntW(L"tes", L"snap_area", 1, g_iniPath.c_str()) != 0;
@@ -217,11 +221,10 @@ static void UpdateTray(DWORD msg) {
     int ok = 0;
     for (auto& m : g_mons) ok += m.ok;
     std::wstring tip = !g_cfg.enabled ? L"Tes (snapping off)" : L"Tes - " + std::to_wstring(ok) + L" of " + std::to_wstring(g_mons.size()) + L" monitors zoned";
+    if (IsSelfElevated()) tip += L" (administrator)";
     wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(msg, &nid);
 }
-
-static const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 static std::wstring ExePath() {
     wchar_t p[MAX_PATH];
@@ -229,45 +232,80 @@ static std::wstring ExePath() {
     return p;
 }
 
-bool AutostartEnabled() {
-    wchar_t buf[MAX_PATH * 2];
-    DWORD size = sizeof(buf);
-    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Tes", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS;
-}
+bool AutostartEnabled() { return g_cfg.startWithWindows; }
 
 // The exe can be renamed or moved after the setting was saved; Windows then quietly starts
 // nothing at logon. When the saved target is gone, point the value at this exe again.
+// (With administrator rights the logon task is the autostart instead; it is recreated when
+// administrator mode is turned on.)
 static void HealAutostart() {
+    if (g_cfg.adminTask || !g_cfg.startWithWindows) return;
     wchar_t buf[MAX_PATH * 2];
     DWORD size = sizeof(buf);
-    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, L"Tes", RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) return;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"Tes", RRF_RT_REG_SZ, nullptr,
+                     buf, &size) != ERROR_SUCCESS)
+        return;
     std::wstring stored = buf;
     if (stored.size() >= 2 && stored.front() == L'"' && stored.back() == L'"') stored = stored.substr(1, stored.size() - 2);
     if (stored == ExePath()) return;
     if (GetFileAttributesW(stored.c_str()) != INVALID_FILE_ATTRIBUTES) return;  // a copy somewhere else, on purpose
-    HKEY k;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
-    std::wstring v = L"\"" + ExePath() + L"\"";
-    RegSetValueExW(k, L"Tes", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
-    RegCloseKey(k);
+    SetRunEntry(ExePath(), true);
 }
 
 void SetAutostart(bool on) {
-    HKEY k;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) {
-        MessageBoxW(nullptr, L"Tes could not open the Windows startup key to save the setting.", L"Tes", MB_ICONERROR);
+    if (on == g_cfg.startWithWindows) return;
+    if (!on && g_cfg.adminTask) {
+        // While Tes starts elevated the logon task is the autostart; removing it also ends that mode.
+        WritePrivateProfileStringW(L"tes", L"start_with_windows", L"0", g_iniPath.c_str());
+        if (!RunSelfElevated(ExePath(), L"--admin-setup disable")) {
+            WritePrivateProfileStringW(L"tes", L"start_with_windows", L"1", g_iniPath.c_str());
+            Reload();
+            return;  // the UAC prompt was refused; leave everything as it was
+        }
+        CrashMarkIntentionalExit();
+        DestroyWindow(g_hwnd);
         return;
     }
-    LSTATUS r;
-    if (on) {
-        std::wstring v = L"\"" + ExePath() + L"\"";
-        r = RegSetValueExW(k, L"Tes", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
-    } else {
-        r = RegDeleteValueW(k, L"Tes");
-        if (r == ERROR_FILE_NOT_FOUND) r = ERROR_SUCCESS;
+    if (on && IsSelfElevated()) {
+        // Elevated now: keep it that way at logon (a Run entry would start without rights).
+        std::wstring err;
+        if (!CreateAdminLogonTask(ExePath(), err)) {
+            MessageBoxW(nullptr, (L"Tes could not register the elevated startup task (" + err + L").").c_str(), L"Tes", MB_ICONERROR);
+            return;
+        }
+        WritePrivateProfileStringW(L"tes", L"run_as_admin", L"1", g_iniPath.c_str());
+        WritePrivateProfileStringW(L"tes", L"start_with_windows", L"1", g_iniPath.c_str());
+        SetRunEntry(ExePath(), false);
+        Reload();
+        return;
     }
-    RegCloseKey(k);
-    if (r != ERROR_SUCCESS) MessageBoxW(nullptr, L"Tes could not save the Start with Windows setting.", L"Tes", MB_ICONERROR);
+    if (!SetRunEntry(ExePath(), on)) {
+        MessageBoxW(nullptr, L"Tes could not save the Start with Windows setting.", L"Tes", MB_ICONERROR);
+        return;
+    }
+    SetSetting(L"start_with_windows", on ? L"1" : L"0");
+}
+
+void SetAdminMode(bool on) {
+    if (on == IsSelfElevated()) return;
+    if (on) {
+        HWND owner = GetForegroundWindow();
+        if (!owner) owner = g_hwnd;
+        if (MessageBoxW(owner,
+                        L"Restart Tes with administrator rights?\n\n"
+                        L"Windows asks for permission once. Tes then starts with administrator rights at every logon "
+                        L"(through a scheduled task, so there is no prompt at logon), and windows that run as "
+                        L"administrator, such as Task Manager, can be snapped into zones.",
+                        L"Tes", MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
+            return;
+        std::wstring args = L"--admin-setup enable auto=" + std::wstring(AutostartEnabled() ? L"1" : L"0");
+        if (!RunSelfElevated(ExePath(), args)) return;  // permission refused: nothing changes
+    } else if (!RunSelfElevated(ExePath(), L"--admin-setup disable")) {
+        return;
+    }
+    // The elevated copy changes the logon task and starts Tes again once this instance has exited.
+    CrashMarkIntentionalExit();
+    DestroyWindow(g_hwnd);
 }
 
 // ---------- state ----------
@@ -758,7 +796,7 @@ static void HandleNewWindow(HWND w) {
 
 // ---------- organize every window ----------
 
-struct OrganizeWindow { HWND w; size_t mon; };
+struct OrganizeWindow { HWND w; size_t mon; RECT rect; int keep; };
 
 static BOOL CALLBACK OrganizeProc(HWND w, LPARAM lp) {
     auto* out = (std::vector<OrganizeWindow>*)lp;
@@ -767,17 +805,23 @@ static BOOL CALLBACK OrganizeProc(HWND w, LPARAM lp) {
     if (pid == GetCurrentProcessId()) return TRUE;                    // Tes's own windows
     if (!IsSnappable(w, g_cfg.excluded) || IsZoomed(w)) return TRUE;  // hidden, minimized, dialogs, maximized, excluded...
     HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
-    for (size_t i = 0; i < g_mons.size(); ++i) {
-        if (g_mons[i].h != h || !g_mons[i].ok) continue;
-        out->push_back(OrganizeWindow{ w, i });
-        break;
-    }
+    size_t mi = SIZE_MAX;
+    for (size_t i = 0; i < g_mons.size(); ++i)
+        if (g_mons[i].h == h) { mi = i; break; }
+    int keep = -1;
+    if (mi != SIZE_MAX && g_mons[mi].ok) keep = CurrentCombo(w, g_mons[mi]);
+    out->push_back(OrganizeWindow{ w, mi, VisualRect(w), keep });
     return TRUE;
 }
 
-// One press: every open window on a monitor with a layout goes into a zone or combination of its
-// own. Windows already in one stay; the rest are placed best fit by AssignToGrid. Windows with no
-// combination left (more windows than zones) are left where they are.
+static long long RectArea(const RECT& r) {
+    return (long long)std::max(0L, r.right - r.left) * std::max(0L, r.bottom - r.top);
+}
+
+// One press: every open window goes into a zone or combination of its own, and no two windows ever
+// share one. Windows keep their own monitor when it has a layout and room for them; the rest — the
+// ones that did not fit, or sit on a monitor without a layout — spread over the other monitors,
+// largest first, into the free combination that fits their size best.
 void OrganizeAll() {
     std::string vd = CurrentVirtualDesktop();
     if (vd != g_vd) {  // the virtual desktop changed since the last reload
@@ -786,25 +830,71 @@ void OrganizeAll() {
     }
     std::vector<OrganizeWindow> wins;
     EnumWindows(OrganizeProc, (LPARAM)&wins);
+    std::vector<std::vector<char>> used(g_mons.size());
+    for (size_t i = 0; i < g_mons.size(); ++i) used[i].assign(g_mons[i].grid.combos.size(), 0);
+    struct Placement { size_t mon = SIZE_MAX; int combo = -1; };
+    std::vector<Placement> plan(wins.size());
+
+    // First pass: each window is placed on its own monitor, best fit by AssignToGrid.
     for (size_t mi = 0; mi < g_mons.size(); ++mi) {
         if (!g_mons[mi].ok || g_mons[mi].grid.combos.empty()) continue;
         std::vector<WindowTarget> targets;
         std::vector<size_t> index;
         for (size_t i = 0; i < wins.size(); ++i) {
             if (wins[i].mon != mi) continue;
-            targets.push_back(WindowTarget{ VisualRect(wins[i].w), CurrentCombo(wins[i].w, g_mons[mi]) });
+            targets.push_back(WindowTarget{ wins[i].rect, wins[i].keep });
             index.push_back(i);
         }
         if (targets.empty()) continue;
-        std::vector<int> plan = AssignToGrid(g_mons[mi].grid, targets);
-        for (size_t j = 0; j < plan.size(); ++j) {
-            if (plan[j] < 0) continue;
-            const Combo& c = g_mons[mi].grid.combos[plan[j]];
-            if (targets[j].keep == plan[j] && EqualRect(&targets[j].rect, &c.actual)) continue;  // already there
-            HWND w = wins[index[j]].w;
-            PlaceWindow(w, c.actual);
-            MarkSnapped(w, g_mons[mi], c);
+        std::vector<int> p = AssignToGrid(g_mons[mi].grid, targets);
+        for (size_t j = 0; j < p.size(); ++j) {
+            if (p[j] < 0) continue;
+            plan[index[j]] = Placement{ mi, p[j] };
+            used[mi][p[j]] = 1;
         }
+    }
+
+    // Second pass: the windows that did not fit take a free combination on another monitor. The
+    // best size match wins; on a tie, the combination closest to where the window is now. Largest
+    // windows first, so they find room before the small ones take what is left.
+    std::vector<size_t> overflow;
+    for (size_t i = 0; i < wins.size(); ++i)
+        if (plan[i].combo < 0) overflow.push_back(i);
+    std::stable_sort(overflow.begin(), overflow.end(), [&](size_t a, size_t b) {
+        return RectArea(wins[a].rect) > RectArea(wins[b].rect);
+    });
+    for (size_t i : overflow) {
+        POINT wc{ (wins[i].rect.left + wins[i].rect.right) / 2, (wins[i].rect.top + wins[i].rect.bottom) / 2 };
+        double bestFit = -1;
+        long long bestDist = LLONG_MAX;
+        size_t bestMon = SIZE_MAX;
+        int bestCombo = -1;
+        for (size_t mi = 0; mi < g_mons.size(); ++mi) {
+            if (!g_mons[mi].ok) continue;
+            for (int k = 0; k < (int)g_mons[mi].grid.combos.size(); ++k) {
+                if (used[mi][k]) continue;
+                const RECT& r = g_mons[mi].grid.combos[k].actual;
+                double fit = SizeFit(wins[i].rect, r);
+                long long dx = (long long)((r.left + r.right) / 2) - wc.x, dy = (long long)((r.top + r.bottom) / 2) - wc.y;
+                long long dist = dx * dx + dy * dy;
+                if (fit > bestFit || (fit == bestFit && dist < bestDist)) {
+                    bestFit = fit; bestDist = dist; bestMon = mi; bestCombo = k;
+                }
+            }
+        }
+        if (bestCombo >= 0) {
+            plan[i] = Placement{ bestMon, bestCombo };
+            used[bestMon][bestCombo] = 1;
+        }
+    }
+
+    for (size_t i = 0; i < wins.size(); ++i) {
+        if (plan[i].combo < 0) continue;  // nowhere to go: every combination on every monitor is taken
+        const MonCtx& m = g_mons[plan[i].mon];
+        const Combo& c = m.grid.combos[plan[i].combo];
+        if (plan[i].mon == wins[i].mon && plan[i].combo == wins[i].keep && EqualRect(&wins[i].rect, &c.actual)) continue;  // already there
+        PlaceWindow(wins[i].w, c.actual);
+        MarkSnapped(wins[i].w, m, c);
     }
 }
 
@@ -851,9 +941,14 @@ static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
         }
         if (dir >= 0 && !(k->flags & LLKHF_INJECTED) && (down(VK_LWIN) || down(VK_RWIN)) && !down(VK_SHIFT) && !down(VK_CONTROL)) {
             bool alt = down(VK_MENU);
-            if ((!alt || g_cfg.altJump) && ShouldHandle(GetForegroundWindow())) {
-                PostMessageW(g_hwnd, WM_APP_SNAP, dir, alt);
-                return 1;
+            if (!alt || g_cfg.altJump) {
+                HWND fg = GetForegroundWindow();
+                if (ShouldHandle(fg)) {
+                    PostMessageW(g_hwnd, WM_APP_SNAP, dir, alt);
+                    return 1;
+                }
+                // An elevated window can only be moved by an elevated Tes. Point that out once.
+                if (!IsSelfElevated() && IsWindowElevated(fg) && CtxForWindow(fg)) PostMessageW(g_hwnd, WM_APP_ADMIN_HINT, 0, 0);
             }
         }
     }
@@ -875,7 +970,8 @@ static std::string DumpText() {
     o << "Tes zone dump\r\nlayouts: " << dir << "\r\n";
     if (!g_dbError.empty()) o << "error: " << g_dbError << "\r\n";
     o << "virtual desktop: " << g_vd << "\r\ncustom layouts: " << g_db.custom.size() << ", applied entries: " << g_db.applied.size() << "\r\n";
-    o << "elevated: " << (IsSelfElevated() ? "yes" : "no") << ", max_span: " << g_cfg.maxSpan << "\r\n\r\n";
+    o << "elevated: " << (IsSelfElevated() ? "yes" : "no") << ", admin_task: " << (g_cfg.adminTask ? "yes" : "no")
+      << ", max_span: " << g_cfg.maxSpan << "\r\n\r\n";
     for (auto& m : g_mons) {
         std::string dev;
         for (wchar_t c : m.device) dev += (char)c;
@@ -931,10 +1027,31 @@ static DWORD WINAPI WatchThread(LPVOID) {
     }
 }
 
+static bool g_adminHintShown;
+
+// Tray notification (once per run) when Win+Arrow lands on an elevated window while Tes runs
+// without administrator rights: the key goes to Windows Snap, and this points at the fix.
+static void ShowAdminHint() {
+    if (g_adminHintShown) return;
+    g_adminHintShown = true;
+    NOTIFYICONDATAW nid{ sizeof(nid) };
+    nid.hWnd = g_hwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO;
+    nid.uTimeout = 10000;
+    wcscpy_s(nid.szInfoTitle, L"Tes - administrator window");
+    wcscpy_s(nid.szInfo,
+             L"Task Manager and other elevated windows need Tes to run as administrator. Click here to restart it that way.");
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
 static void ShowMenu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | MF_DEFAULT, ID_SETTINGS, L"Settings");
     AppendMenuW(menu, MF_STRING, ID_ORGANIZE, L"Organize all windows");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ID_ADMIN, IsSelfElevated() ? L"Restart without administrator rights" : L"Run as administrator...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, ID_EXIT, L"Exit");
     POINT p;
@@ -967,6 +1084,9 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_APP_GAP_TEST:
         return GapDragTest((int)lp, POINT{ (LONG)(wp & 0x7FFF), (LONG)((wp >> 16) & 0x7FFF) });
+    case WM_APP_ADMIN_HINT:
+        ShowAdminHint();
+        return 0;
     case WM_APP_FSCHANGE:
         SetTimer(w, TIMER_RELOAD, 400, nullptr);  // debounce bursts of writes
         return 0;
@@ -990,6 +1110,7 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_TRAY:
         if (LOWORD(lp) == WM_LBUTTONUP) ShowSettings();
         else if (LOWORD(lp) == WM_RBUTTONUP) ShowMenu();
+        else if (LOWORD(lp) == NIN_BALLOONUSERCLICK) SetAdminMode(true);
         return 0;
     case WM_HOTKEY:
         if (wp == HOTKEY_EDITOR && g_cfg.enabled) OpenEditorFor(MonitorUnderCursor(), false);
@@ -999,6 +1120,7 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         switch (LOWORD(wp)) {
         case ID_SETTINGS: ShowSettings(); break;
         case ID_ORGANIZE: OrganizeAll(); break;
+        case ID_ADMIN: SetAdminMode(!IsSelfElevated()); break;
         case ID_EXIT:
             CrashMarkIntentionalExit();
             CrashLog(L"exit: tray menu (intentional)");
@@ -1038,8 +1160,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     }
 
     CrashInit();
-    CrashLog(L"start: pid=%lu exe=%s autostart=%s", (unsigned long)GetCurrentProcessId(), exe.c_str(),
-             AutostartEnabled() ? L"on" : L"off");
+    bool autostart = RunEntryExists() || GetPrivateProfileIntW(L"tes", L"run_as_admin", 0, g_iniPath.c_str()) != 0;
+    CrashLog(L"start: pid=%lu exe=%s autostart=%s elevated=%s", (unsigned long)GetCurrentProcessId(), exe.c_str(),
+             autostart ? L"on" : L"off", IsSelfElevated() ? L"yes" : L"no");
+
+    // Started by the "Run as administrator" action: change the logon task, then start Tes again.
+    if (wcsstr(cmd, L"--admin-setup")) {
+        RunAdminSetup(cmd, exe, g_iniPath);
+        return 0;
+    }
 
     if (wcsstr(cmd, L"--dump")) {
         Reload();
@@ -1052,6 +1181,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         }
         DWORD n;
         if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, text.data(), (DWORD)text.size(), &n, nullptr);
+        return 0;
+    }
+
+    // Run by the uninstaller before the files are removed: drop the autostart value,
+    // but only when it starts this copy, so a Tes in another folder stays untouched.
+    if (wcsstr(cmd, L"--cleanup-uninstall")) {
+        wchar_t buf[MAX_PATH * 2];
+        DWORD size = sizeof(buf);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"Tes", RRF_RT_REG_SZ, nullptr,
+                         buf, &size) == ERROR_SUCCESS) {
+            std::wstring stored = buf;
+            if (stored.size() >= 2 && stored.front() == L'"' && stored.back() == L'"') stored = stored.substr(1, stored.size() - 2);
+            if (CompareStringOrdinal(stored.c_str(), -1, exe.c_str(), -1, TRUE) == CSTR_EQUAL) SetRunEntry(exe, false);
+        }
+        std::wstring taskError;
+        DeleteAdminTask(taskError);  // an elevated startup task would outlive the uninstall
         return 0;
     }
 
@@ -1101,6 +1246,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         const Combo& c = m.grid.combos[combo];
         PlaceWindow(w, c.actual);
         MarkSnapped(w, m, c);
+        Flash(c.actual);  // brief zone-colour flash: confirms the window snapped into the zone
     });
 
     MSG m;

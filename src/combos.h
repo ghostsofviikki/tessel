@@ -39,6 +39,10 @@ int EntryCombo(const ComboGrid& g, Dir travel, double n0, double n1);
 // Normalized span of a combo on the axis perpendicular to d.
 void CrossSpan(const ComboGrid& g, int cur, Dir d, double& n0, double& n1);
 int MatchCombo(const ComboGrid& g, const RECT& r, double* iou = nullptr);
+// How well two rects match in size alone, ignoring position (0..1): the overlap of their sizes
+// over their union. Used when a window is placed on a different monitor than it is now, where the
+// position-based IoU would always be ~0.
+double SizeFit(const RECT& a, const RECT& b);
 // One-press organize of every open window: each window gets a combination of its own. A window
 // that already sits in one (keep >= 0) keeps it; the rest are matched largest first, each taking
 // the free combination that overlaps its rect most. The result has one combo index per window,

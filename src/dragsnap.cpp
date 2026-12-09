@@ -227,8 +227,16 @@ void DragSnapReleaseTest(HWND w) {
     if (w == s_drag) DragSnapEnd(w);
 }
 
+// Index of the monitor under h that has a usable layout, or SIZE_MAX.
+static size_t MonitorWithLayout(HMONITOR h) {
+    for (size_t i = 0; i < g_mons.size(); ++i)
+        if (g_mons[i].h == h && g_mons[i].ok && !g_mons[i].grid.combos.empty()) return i;
+    return SIZE_MAX;
+}
+
 // The single zone a released window should take: the one it overlaps most, or the nearest
-// one to its centre when it was dropped outside every zone.
+// one to its centre when it was dropped outside every zone. Only used as a fallback when the
+// pointer is not over a monitor with a layout.
 static int ClosestZone(const ComboGrid& g, const RECT& r) {
     int best = -1;
     long long bestArea = 0;
@@ -254,17 +262,25 @@ void DragSnapEnd(HWND w) {
     size_t mon = s_mon;
     int combo = s_combo;
     if (!snap && g_cfg.snapOnRelease && !s_zones && !s_usedZones && !s_cancelled) {
-        // A plain drop: take the zone box the window ended up over.
-        HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
-        for (size_t i = 0; i < g_mons.size(); ++i) {
-            if (g_mons[i].h != h || !g_mons[i].ok) continue;
-            int k = ClosestZone(g_mons[i].grid, VisualRect(w));
-            if (k >= 0) {
-                mon = i;
-                combo = k;
-                snap = true;
-            }
-            break;
+        // A plain drop: the zone under the pointer — where the title bar was dragged to — decides,
+        // not how much of the window body hangs over a neighbour. So the window always lands in the
+        // zone the user pointed at, as soon as the title bar is in it; a gap or corner still takes
+        // both / all four zones, exactly like the right-button picker.
+        POINT cur;
+        GetCursorPos(&cur);
+        size_t pm = MonitorWithLayout(MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST));
+        int k = -1;
+        if (pm != SIZE_MAX) {
+            k = ComboAtPoint(g_mons[pm].grid, cur, g_mons[pm].spacing + SnapReach(g_mons[pm]));
+        } else {
+            // The pointer is over a monitor without a layout: fall back to the window's own monitor.
+            pm = MonitorWithLayout(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST));
+            if (pm != SIZE_MAX) k = ClosestZone(g_mons[pm].grid, VisualRect(w));
+        }
+        if (k >= 0) {
+            mon = pm;
+            combo = k;
+            snap = true;
         }
     }
     if (s_zones && !snap)

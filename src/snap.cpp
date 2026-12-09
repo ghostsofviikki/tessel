@@ -44,16 +44,20 @@ std::wstring ProcessName(HWND w) {
     return slash == std::wstring::npos ? name : name.substr(slash + 1);
 }
 
-// A non-elevated process can't move elevated windows (UIPI); leave those to Windows Snap.
-static bool BlockedByElevation(HWND w) {
-    if (IsSelfElevated()) return false;
+bool IsWindowElevated(HWND w) {
     DWORD pid = 0;
     GetWindowThreadProcessId(w, &pid);
+    if (!pid) return false;
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!p) return true;
+    if (!p) return true;  // can't inspect it (e.g. a protected process): assume the worst
     bool elevated = TokenElevated(p, true);
     CloseHandle(p);
     return elevated;
+}
+
+// A non-elevated process can't move elevated windows (UIPI); leave those to Windows Snap.
+static bool BlockedByElevation(HWND w) {
+    return !IsSelfElevated() && IsWindowElevated(w);
 }
 
 bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkProcess) {

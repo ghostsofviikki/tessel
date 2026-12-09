@@ -30,7 +30,7 @@ cl /nologo /utf-8 /std:c++20 /EHsc /O1 /DUNICODE /D_UNICODE /Fo"%OBJ%\\" "%ROOT%
 > "%OBJ%\tes.rc" echo 1 ICON "tes.ico"
 rc /nologo /fo "%OBJ%\tes.res" "%OBJ%\tes.rc" || exit /b 1
 
-set SRC=main combos layout snap store editor icon preview settings dragsnap gapdrag crash
+set SRC=main admin combos layout snap store editor icon preview settings dragsnap gapdrag crash
 set FILES=
 for %%f in (%SRC%) do call set FILES=%%FILES%% "%ROOT%src\%%f.cpp"
 cl %CFLAGS% %FILES% "%OBJ%\tes.res" /Fe"%ROOT%bin\tes.exe" /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF %LIBS% || exit /b 1

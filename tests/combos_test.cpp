@@ -70,6 +70,11 @@ int main() {
         // Matching: the zone rect itself matches, a maximized window matches the full combo.
         CHECK(MatchCombo(g, zones[3].actual) == ByZones(g, "3"));
         CHECK(MatchCombo(g, laptop) == ByZones(g, "0,1,2,3"));
+        // SizeFit compares sizes only, so it ignores where the rects are (overflow to another monitor).
+        CHECK(SizeFit(RECT{ 0, 0, 100, 100 }, RECT{ 0, 0, 100, 100 }) == 1.0);
+        CHECK(SizeFit(RECT{ 0, 0, 100, 100 }, RECT{ 900, 900, 1000, 1000 }) == 1.0);
+        CHECK(SizeFit(RECT{ 0, 0, 100, 100 }, RECT{ 0, 0, 200, 100 }) == 0.5);
+        CHECK(SizeFit(RECT{ 0, 0, 100, 100 }, RECT{ 0, 0, 0, 0 }) == 0.0);
         // Entry from the left edge at the bottom half picks zone 1.
         CHECK(Zones(g, EntryCombo(g, Dir::Right, 0.5, 1.0)) == "1");
         CHECK(Zones(g, EntryCombo(g, Dir::Left, 0.0, 1.0)) == "2,3");

@@ -95,7 +95,7 @@ tests/combos_test.cpp
 
 **Windows to skip:** tool windows, popups and child windows, cloaked windows, fullscreen windows, windows that can't be resized, the desktop and taskbar, and excluded apps.
 
-**Admin windows:** Windows blocks a normal program from moving elevated windows (such as Task Manager). To snap those, there's an optional "run elevated at logon" mode that uses Task Scheduler. Otherwise autostart uses the HKCU Run key.
+**Admin windows:** Windows blocks a normal program from moving elevated windows (such as Task Manager). **Run as administrator** in the tray menu or Settings restarts Tes elevated after one UAC prompt and registers a Task Scheduler logon task, so later logons start elevated without a prompt. **Restart without administrator rights** removes the task and restores the HKCU Run entry. While Tes runs normally, Win+Arrow on an elevated window shows a tray notification pointing at the option.
 
 ## 4. Milestones
 

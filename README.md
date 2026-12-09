@@ -15,7 +15,7 @@ Layouts are stored in `%LOCALAPPDATA%\Tes\layouts` (`custom-layouts.json`, `appl
 | Win+Left / Win+Right | Move half a zone sideways: zone → pair → next zone. At the edge, go to the monitor placed there in Windows display settings. |
 | Win+Up / Win+Down | Move half a zone vertically. At the top/bottom edge, go to the monitor placed above/below; with none there, Win+Up maximizes and Win+Down minimizes. |
 | Win+Alt+Arrow | Jump one whole zone, skipping the pair in between |
-| Win+Shift+O, or **Organize all windows** in the tray menu | Put every open window on the monitor into the zones at once |
+| Win+Shift+O, or **Organize all windows** in the tray menu | Put every open window into the zones at once, spread across all monitors |
 | Win+Shift+Arrow, Win+Ctrl+Arrow | Left to Windows (Windows only moves left/right; Tes handles up/down too) |
 
 On a 2x2 layout (zones `0 2 / 1 3`), the window moves around this map:
@@ -65,7 +65,7 @@ What you point at decides the target:
 
 **Zone snapping** (Settings → Mouse) extends that two- and four-zone area the given number of pixels into the zones, so you don't have to hit the thin gap exactly. Default: 20 px at 100% scaling, so it feels the same on every monitor. With it off, only the gap itself counts. The ini keys are `drag_snap`, `snap_area` and `snap_area_px`.
 
-**Snap on release** (Settings → Mouse, `snap_on_release`) skips the right-click: when you let go of a dragged window, it moves into the single zone it overlaps most, or the nearest zone if it was dropped outside every zone. It is off by default. If you do use the right button, its choice wins, and Esc or a second right-click still drops the window without snapping.
+**Snap on release** (Settings → Mouse, `snap_on_release`) skips the right-click: when you let go of a dragged window, it moves into the zone under the pointer — where you dragged the title bar — rather than the zone the window body happens to overlap most, so it always lands where you pointed it, however much of it hangs over a neighbour. A gap or corner still takes both / all four zones, and the zone flashes its colour briefly to confirm the snap. It is off by default. If you do use the right button, its choice wins, and Esc or a second right-click still drops the window without snapping.
 
 ## Resizing windows by dragging the gap
 
@@ -104,18 +104,29 @@ Dialogs, maximized windows, tool windows and excluded apps are left alone, and e
 
 ## Organizing all windows at once
 
-Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all windows**. Every open window on each monitor with a layout goes into a zone or combination of its own:
+Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all windows**. Every open window goes into a zone or combination of its own, and no two windows ever share one:
 
 - **Already in a zone:** it stays there.
 - **Not in a zone:** the window takes the free combination that matches its size and position best, so a wide window gets a pair and a small one a single zone. The largest windows are matched first, so they find a combination big enough before the small ones take the singles.
-- **More windows than zones:** the extra ones are left where they are.
-- **Left alone:** maximized, minimized, dialogs, excluded apps, elevated windows (unless Tes runs elevated), and windows on a monitor with no layout.
+- **More windows than zones:** the extra ones move to another monitor that still has a free combination, so nothing is left lying on top of another window. With several monitors the windows are spread across all of them. Only when every monitor is full are the leftovers left where they are.
+- **Left alone:** maximized, minimized, dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
 
 The hotkey is configurable: set `organize_hotkey` in `tes.ini`. Empty turns it off; the tray menu item always works.
 
+## Administrator windows
+
+Windows does not let an ordinary program move a window that runs as administrator (Task Manager, an elevated terminal, or an editor started with **Run as administrator**). To snap those too:
+
+1. Right-click the tray icon and choose **Run as administrator...**, or turn on **Run as administrator** in Settings → Behavior.
+2. Windows asks for permission once. Tes restarts with administrator rights and registers a logon task named **Tes** in Task Scheduler, so it also starts elevated at every logon without a UAC prompt.
+
+While Tes runs normally, the first Win+Arrow on an elevated window shows a tray notification with the same option. **Restart without administrator rights** in the tray menu (or turning the setting off) removes the task and restarts Tes normally.
+
+While Tes runs elevated, **Start with Windows** is kept by the Task Scheduler entry instead of the registry Run entry. Turning it off removes the task as well; Tes keeps running elevated until you exit it. If `tes.exe` is moved, turn administrator mode off and on again so the task points at the new path.
+
 ## Settings
 
-Left-click the tray icon, or right-click it and choose **Settings**. The tray menu has **Settings**, **Organize all windows** and **Exit**.
+Left-click the tray icon, or right-click it and choose **Settings**. The tray menu has **Settings**, **Organize all windows**, **Run as administrator** / **Restart without administrator rights**, and **Exit**.
 
 - **Layout gallery:** shows your layouts and ready-made templates (2 or 3 columns, 2 × 2, 2 × 3, wide center, main + stack, center + corners, 2 rows). Click one to use it on the monitor; with several monitors, pick the monitor with the tabs above the gallery.
   - Choosing a template saves it as one of your layouts, so you can edit it.
@@ -127,6 +138,7 @@ Left-click the tray icon, or right-click it and choose **Settings**. The tray me
 - **Behavior:**
   - Turn Win+Arrow snapping on or off.
   - Start with Windows.
+  - Run as administrator, for snapping elevated windows (see **Administrator windows**).
   - Move windows when the layout changes.
   - Win+Alt+Arrow jumps.
   - What happens at the left/right edge (monitor, wrap, stop) and at the top/bottom edge (monitor, maximize/minimize, nothing).
@@ -145,6 +157,12 @@ build.cmd
 
 `build.cmd` creates `bin\tes.exe` (about 530 KB, no runtime needed) and runs the unit tests. Use `build.cmd debug` for a debug build.
 
+## Install
+
+The WiX installer is built from `installer\tes.wxs`; the exact `wix build` command is at the top of that file. It installs per user into `%LOCALAPPDATA%\Programs\Tes` and needs no admin rights.
+
+Upgrading from the 1.0.0 release (built with Inno Setup) needs **one** elevated run: right-click the MSI and choose **Run as administrator**. That removes the old installer's dead "Programs and Features" entry, so only one Tes entry remains. Later installs and upgrades run normally.
+
 ## Use
 
 1. **If PowerToys is installed, don't run FancyZones alongside Tes.** Turn FancyZones off in PowerToys, or uninstall PowerToys. Both handle Win+Arrow and window drags, and whichever started last gets the keys first.
@@ -158,4 +176,4 @@ Settings are in `bin\tes.ini`, which is created on first run and reloaded when s
 ## Limits
 
 - Supported layout types: custom grid, custom canvas, and the `columns` / `rows` templates. Other templates (`grid`, `priority-grid`, `focus`) fall back to Windows Snap.
-- Elevated windows (Task Manager, admin terminals) can only be moved if Tes runs elevated.
+- Elevated windows (Task Manager, admin terminals) need Tes to run with administrator rights. Use **Run as administrator** in the tray menu or Settings → Behavior; a one-time permission prompt registers a logon task so later logons start elevated without a prompt. See **Administrator windows**.

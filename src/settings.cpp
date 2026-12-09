@@ -3,6 +3,7 @@
 #include "editor.h"
 #include "icon.h"
 #include "preview.h"
+#include "snap.h"
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -21,7 +22,7 @@ enum Id {
     ID_CUSTOM = 200,       // + custom layout index
     ID_TEMPLATE = 500,     // + template index
     ID_EDIT = 700, ID_NEW, ID_SHOW, ID_COLOR,
-    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC, ID_T_SNAPRELEASE,
+    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC, ID_T_SNAPRELEASE, ID_T_ADMIN,
     ID_SEG_EDGE = 800,     // + option (groups of 10)
     ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830, ID_SEG_EDGES = 840,
     ID_LINK_INI = 900, ID_LINK_FOLDER,
@@ -155,7 +156,7 @@ std::vector<Widget> Build() {
         add(R(40, 726, 480, 22), ID_NONE, W_DIM, HotkeyLabel(g_cfg.organizeHotkey) + L" puts every open window into the zones (or use the tray menu)");
 
     // Right card: appearance, behavior and mouse.
-    const int x = 576, cw = 192, row = 34;  // right column starts at x and is 384 wide; segmented controls are cw wide
+    const int x = 576, cw = 192, row = 32;  // right column starts at x and is 384 wide; segmented controls are cw wide
     int y = 36;
     auto label = [&](const wchar_t* t, int width = 330) { add(R(x, y, width, row), ID_NONE, W_TEXT, t); };
     auto section = [&](const wchar_t* t) {
@@ -182,6 +183,7 @@ std::vector<Widget> Build() {
     section(L"Behavior");
     toggle(L"Win+Arrow snapping", ID_T_ENABLED, g_cfg.enabled);
     toggle(L"Start with Windows", ID_T_AUTOSTART, AutostartEnabled());
+    toggle(L"Run as administrator", ID_T_ADMIN, IsSelfElevated());
     toggle(L"Move windows when the layout changes", ID_T_REFLOW, g_cfg.reflow);
     toggle(L"Snap new windows into the grid", ID_T_NEWWIN, g_cfg.snapNew);
     toggle(L"Open apps in the zone they used last", ID_T_LASTZONE, g_cfg.rememberZones);
@@ -394,6 +396,7 @@ void Click(int id) {
     }
     else if (id == ID_T_ENABLED) SetSetting(L"enabled", g_cfg.enabled ? L"0" : L"1");
     else if (id == ID_T_AUTOSTART) SetAutostart(!AutostartEnabled());
+    else if (id == ID_T_ADMIN) SetAdminMode(!IsSelfElevated());
     else if (id == ID_T_HIGHLIGHT) SetSetting(L"overlay", g_cfg.overlay ? L"0" : L"1");
     else if (id == ID_T_REFLOW) SetSetting(L"reflow_windows", g_cfg.reflow ? L"0" : L"1");
     else if (id == ID_T_ALTJUMP) SetSetting(L"alt_jump", g_cfg.altJump ? L"0" : L"1");
