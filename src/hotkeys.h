@@ -105,13 +105,15 @@ inline std::wstring HotkeyToString(UINT mods, UINT vk) {
     return m.empty() ? key : m + L"+" + key;
 }
 
-// VK of a modifier key -> its MOD_ bit, or 0 for any other key.
+// VK of a modifier key -> its MOD_ bit, or 0 for any other key. Window messages report the
+// generic VK_CONTROL / VK_MENU / VK_SHIFT for those keys (and VK_MENU for Alt in
+// WM_SYSKEYDOWN), next to the left/right-specific codes, so accept both.
 inline UINT ModBitFromVk(UINT vk) {
     switch (vk) {
     case VK_LWIN: case VK_RWIN: return MOD_WIN;
-    case VK_LCONTROL: case VK_RCONTROL: return MOD_CONTROL;
-    case VK_LMENU: case VK_RMENU: return MOD_ALT;
-    case VK_LSHIFT: case VK_RSHIFT: return MOD_SHIFT;
+    case VK_LCONTROL: case VK_RCONTROL: case VK_CONTROL: return MOD_CONTROL;
+    case VK_LMENU: case VK_RMENU: case VK_MENU: return MOD_ALT;
+    case VK_LSHIFT: case VK_RSHIFT: case VK_SHIFT: return MOD_SHIFT;
     default: return 0;
     }
 }
@@ -125,6 +127,19 @@ inline UINT HeldMods() {
     if (down(VK_MENU)) m |= MOD_ALT;
     if (down(VK_SHIFT)) m |= MOD_SHIFT;
     return m;
+}
+
+// What an arrow keydown with these modifiers held means, given the configured shortcuts:
+// snap_hotkey alone is a half step, snap_hotkey + jump_hotkey (the union) is a whole-zone
+// jump, and anything else - Win+Shift+Arrow by default - is left to Windows' own Snap.
+enum ArrowAction { ArrowNone = 0, ArrowHalf = 1, ArrowJump = 2 };
+
+inline ArrowAction ClassifyArrow(UINT held, const std::wstring& snapKeys, const std::wstring& jumpKeys, bool jumpOn) {
+    UINT snapMods = 0, jumpMods = 0;
+    if (!ParseMods(snapKeys, snapMods)) return ArrowNone;  // no snap shortcut: arrows stay with Windows
+    if (ParseMods(jumpKeys, jumpMods) && jumpOn && held == (snapMods | jumpMods)) return ArrowJump;
+    if (held == snapMods) return ArrowHalf;
+    return ArrowNone;
 }
 
 }  // namespace hotkeys

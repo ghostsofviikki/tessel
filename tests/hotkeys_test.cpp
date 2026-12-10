@@ -54,6 +54,37 @@ int main() {
           && (mods & MOD_CONTROL) && (mods & MOD_ALT));
     CHECK(hotkeys::ParseMods(hotkeys::ModsToString(MOD_SHIFT | MOD_WIN), mods) && mods == (MOD_SHIFT | MOD_WIN));
 
+    // Modifier VKs as window messages report them: generic and left/right-specific codes.
+    CHECK(hotkeys::ModBitFromVk(VK_MENU) == MOD_ALT);
+    CHECK(hotkeys::ModBitFromVk(VK_CONTROL) == MOD_CONTROL);
+    CHECK(hotkeys::ModBitFromVk(VK_SHIFT) == MOD_SHIFT);
+    CHECK(hotkeys::ModBitFromVk(VK_LMENU) == MOD_ALT);
+    CHECK(hotkeys::ModBitFromVk(VK_RCONTROL) == MOD_CONTROL);
+    CHECK(hotkeys::ModBitFromVk(VK_RWIN) == MOD_WIN);
+    CHECK(hotkeys::ModBitFromVk('A') == 0);
+    CHECK(hotkeys::ModBitFromVk(VK_RETURN) == 0);
+    CHECK(hotkeys::ModBitFromVk(VK_F5) == 0);
+
+    // Arrow classification with the default win / alt shortcuts.
+    using hotkeys::ArrowAction;
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN, L"win", L"alt", true) == ArrowAction::ArrowHalf);
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN | MOD_ALT, L"win", L"alt", true) == ArrowAction::ArrowJump);
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN | MOD_ALT, L"win", L"alt", false) == ArrowAction::ArrowNone);  // jump disabled
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN | MOD_SHIFT, L"win", L"alt", true) == ArrowAction::ArrowNone);  // to Windows
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN | MOD_CONTROL, L"win", L"alt", true) == ArrowAction::ArrowNone);
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN | MOD_ALT | MOD_SHIFT, L"win", L"alt", true) == ArrowAction::ArrowNone);
+    CHECK(hotkeys::ClassifyArrow(0, L"win", L"alt", true) == ArrowAction::ArrowNone);
+    CHECK(hotkeys::ClassifyArrow(MOD_ALT, L"win", L"alt", true) == ArrowAction::ArrowNone);  // alt alone is not a jump
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN, L"", L"alt", true) == ArrowAction::ArrowNone);     // snap off
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN, L"banana", L"alt", true) == ArrowAction::ArrowNone);  // invalid snap
+    // Custom shortcuts.
+    CHECK(hotkeys::ClassifyArrow(MOD_CONTROL | MOD_ALT, L"ctrl+alt", L"shift", true) == ArrowAction::ArrowHalf);
+    CHECK(hotkeys::ClassifyArrow(MOD_CONTROL | MOD_ALT | MOD_SHIFT, L"ctrl+alt", L"shift", true) == ArrowAction::ArrowJump);
+    // A jump captured as the full combination (win+alt) still jumps when win+alt is held.
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN | MOD_ALT, L"win", L"win+alt", true) == ArrowAction::ArrowJump);
+    // An empty jump shortcut never jumps.
+    CHECK(hotkeys::ClassifyArrow(MOD_WIN | MOD_ALT, L"win", L"", true) == ArrowAction::ArrowNone);
+
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

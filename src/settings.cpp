@@ -91,6 +91,14 @@ std::wstring HotkeyLabel(std::wstring s) {
     return out;
 }
 
+// The jump keys as one combination: the snap modifiers plus the jump modifiers.
+std::wstring JumpModsLabel() {
+    UINT a = 0, b = 0;
+    hotkeys::ParseMods(g_cfg.snapHotkey, a);
+    hotkeys::ParseMods(g_cfg.jumpHotkey, b);
+    return HotkeyLabel(hotkeys::ModsToString(a | b));
+}
+
 // ---------- shortcut capture ----------
 
 constexpr const wchar_t* kHkKeys[] = { L"snap_hotkey", L"jump_hotkey", L"editor_hotkey", L"organize_hotkey" };
@@ -242,7 +250,7 @@ std::vector<Widget> Build() {
     toggle(L"Snap new windows into the grid", ID_T_NEWWIN, g_cfg.snapNew);
     toggle(L"Open apps in the zone they used last", ID_T_LASTZONE, g_cfg.rememberZones);
     if (!g_cfg.snapHotkey.empty() && !g_cfg.jumpHotkey.empty()) {
-        std::wstring jumpLabel = HotkeyLabel(g_cfg.snapHotkey) + L"+" + HotkeyLabel(g_cfg.jumpHotkey) + L"+Arrow jumps a whole zone";
+        std::wstring jumpLabel = JumpModsLabel() + L"+Arrow jumps a whole zone";
         toggle(jumpLabel.c_str(), ID_T_ALTJUMP, g_cfg.altJump);
     }
     seg(L"At the screen edge", ID_SEG_EDGE, { L"Monitor", L"Wrap", L"Stop" },
@@ -269,7 +277,7 @@ std::vector<Widget> Build() {
               g_cfg.snapHotkey.empty() ? std::wstring(L"Off") : HotkeyLabel(g_cfg.snapHotkey) + L" + arrows");
     hotkeyRow(L"Jump a whole zone", ID_HK_JUMP,
               g_cfg.snapHotkey.empty() || g_cfg.jumpHotkey.empty() ? std::wstring(L"Off")
-                  : HotkeyLabel(g_cfg.snapHotkey) + L"+" + HotkeyLabel(g_cfg.jumpHotkey) + L" + arrows");
+                  : JumpModsLabel() + L" + arrows");
     hotkeyRow(L"Layout editor", ID_HK_EDITOR, g_cfg.editorHotkey.empty() ? std::wstring(L"Off") : HotkeyLabel(g_cfg.editorHotkey));
     hotkeyRow(L"Organize all windows", ID_HK_ORGANIZE,
               g_cfg.organizeHotkey.empty() ? std::wstring(L"Off") : HotkeyLabel(g_cfg.organizeHotkey));
@@ -603,6 +611,12 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     }
+    case WM_SYSKEYDOWN:  // Alt itself, and every key pressed while Alt is held
+        if (s_capture >= 0) {
+            CaptureKey((UINT)wp);
+            return 0;
+        }
+        break;
     case WM_KEYDOWN:
         if (s_capture >= 0) CaptureKey((UINT)wp);
         else if (wp == VK_ESCAPE) DestroyWindow(w);

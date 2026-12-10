@@ -1058,21 +1058,15 @@ static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
             // The arrows snap with exactly the configured modifiers held: snap_hotkey for a
             // half step, snap_hotkey + jump_hotkey for a whole-zone jump. Anything else
             // (Win+Shift+Arrow by default) goes to Windows' own Snap.
-            UINT snapMods = 0, jumpMods = 0;
-            bool hasSnap = hotkeys::ParseMods(g_cfg.snapHotkey, snapMods);
-            bool hasJump = hotkeys::ParseMods(g_cfg.jumpHotkey, jumpMods);
-            if (hasSnap) {
-                UINT held = hotkeys::HeldMods();
-                bool alt = hasJump && g_cfg.altJump && held == jumpMods;
-                if (alt || held == snapMods) {
-                    HWND fg = GetForegroundWindow();
-                    if (ShouldHandle(fg)) {
-                        PostMessageW(g_hwnd, WM_APP_SNAP, dir, alt);
-                        return 1;
-                    }
-                    // An elevated window can only be moved by an elevated Tes. Point that out once.
-                    if (!IsSelfElevated() && IsWindowElevated(fg) && CtxForWindow(fg)) PostMessageW(g_hwnd, WM_APP_ADMIN_HINT, 0, 0);
+            auto act = hotkeys::ClassifyArrow(hotkeys::HeldMods(), g_cfg.snapHotkey, g_cfg.jumpHotkey, g_cfg.altJump);
+            if (act != hotkeys::ArrowNone) {
+                HWND fg = GetForegroundWindow();
+                if (ShouldHandle(fg)) {
+                    PostMessageW(g_hwnd, WM_APP_SNAP, dir, act == hotkeys::ArrowJump);
+                    return 1;
                 }
+                // An elevated window can only be moved by an elevated Tes. Point that out once.
+                if (!IsSelfElevated() && IsWindowElevated(fg) && CtxForWindow(fg)) PostMessageW(g_hwnd, WM_APP_ADMIN_HINT, 0, 0);
             }
         }
     }
