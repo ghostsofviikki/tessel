@@ -104,12 +104,12 @@ Dialogs, maximized windows, tool windows and excluded apps are left alone, and e
 
 ## Organizing all windows at once
 
-Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all windows**. Every open window goes into a single zone of its own, and no two windows ever share one:
+Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all windows**. Every open window ends up in a zone of its own, and no two windows ever share one:
 
-- **Spans two or more zones:** it shrinks into the single zone it sits in most, which frees the zones it covered for the windows that still need one.
+- **Spans two or more zones:** it keeps its size when the desktop has room for it. Only when a window that sits in a single zone needs the space does it shrink into the single zone it sits in most, which frees the zones it covered.
 - **Already in a single zone:** it stays there.
 - **Not in a zone:** the window takes the free single zone that matches its size and position best. The largest windows are matched first.
-- **More windows than zones:** the extra ones move to another monitor that still has a free single zone, so nothing is left lying on top of another window. With several monitors the windows are spread across all of them. When every monitor is full, the leftovers are cascaded down-right from the corner of the monitor that holds the most of them, biggest at the back and smallest in front, so no window is hidden behind a bigger one and every title bar and a strip of its content stays visible.
+- **More windows than zones:** the extra ones move to another monitor that still has a free zone, at their own size when one fits them, so nothing is left lying on top of another window. With several monitors the windows are spread across all of them. When every monitor is full, the leftovers are cascaded down-right from the corner of the monitor that holds the most of them, biggest at the back and smallest in front, so no window is hidden behind a bigger one and every title bar and a strip of its content stays visible.
 - **Minimized:** it is restored (unminimized) and brought out, then placed like any other window.
 - **Left alone:** maximized, dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
 

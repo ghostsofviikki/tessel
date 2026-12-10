@@ -229,7 +229,7 @@ bool RectsOverlap(const RECT& a, const RECT& b) {
     return w > 0 && h > 0;
 }
 
-std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows, bool singlesOnly) {
+std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows) {
     std::vector<int> out(windows.size(), -1);
     if (g.combos.empty()) return out;
     // The actual rects placed so far. Combinations overlap each other (a 2x2 block covers the zones
@@ -240,18 +240,16 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
         for (const RECT& p : placed) if (RectsOverlap(r, p)) return false;
         return true;
     };
-    // singlesOnly restricts the assignment to single zones, so a window spanning two or more zones
-    // gives up the extra zones and frees them for the windows that still need one.
-    auto eligible = [&](int k) { return !singlesOnly || g.combos[k].zones.size() == 1; };
-    // The free single zone a window should shrink into: the one it covers the most (so it stays
-    // where it was), then the one whose centre is nearest, so the choice is deterministic.
+    // The free single zone a window that has to give up zones shrinks into: the one it covers the
+    // most (so it stays where it was), then the one whose centre is nearest, so the choice is
+    // deterministic.
     auto bestSingle = [&](const RECT& wr) {
         int best = -1;
         long long bestCover = -1;
         long long bestDist = LLONG_MAX;
         POINT wc{ (wr.left + wr.right) / 2, (wr.top + wr.bottom) / 2 };
         for (int k = 0; k < (int)g.combos.size(); ++k) {
-            if (!eligible(k)) continue;
+            if (g.combos[k].zones.size() != 1) continue;
             const RECT& r = g.combos[k].actual;
             if (!isFree(r)) continue;
             long long iw = (long long)std::min(wr.right, r.right) - (long long)std::max(wr.left, r.left);
@@ -263,34 +261,45 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
         }
         return best;
     };
-    // Biggest first: it finds a combination of its size before the small ones take the singles.
+    // Biggest first: it finds room for its size before the small ones take what is left.
     std::vector<size_t> order(windows.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return Area(windows[a].rect) > Area(windows[b].rect); });
 
-    // Windows already snapped keep their combination, as long as it does not overlap a placed one.
-    // In singlesOnly a window that spans several zones cannot keep it; it shrinks into one zone.
-    std::vector<size_t> todo;
+    // 1. Windows already in a single zone keep it when it is free. The compact windows claim their
+    //    zones first, so a window spanning several zones only gives them up when the space is really
+    //    needed by a window that sits in one.
     for (size_t i : order) {
         int k = windows[i].keep;
-        bool valid = k >= 0 && k < (int)g.combos.size();
-        if (valid && eligible(k) && isFree(g.combos[k].actual)) {  // already snapped: leave it there
+        if (k >= 0 && k < (int)g.combos.size() && g.combos[k].zones.size() == 1 && isFree(g.combos[k].actual)) {
             out[i] = k;
             placed.push_back(g.combos[k].actual);
-        } else if (valid && singlesOnly && g.combos[k].zones.size() > 1) {
-            int s = bestSingle(windows[i].rect);  // spans 2+ zones: shrink into the one it covers most
-            if (s >= 0) { out[i] = s; placed.push_back(g.combos[s].actual); }
-            else todo.push_back(i);
-        } else {
-            todo.push_back(i);
         }
     }
-    // The rest take the free combination that matches their rect best.
-    for (size_t i : todo) {
+    // 2. Windows spanning two or more zones keep their combination — and their size — when its rect
+    //    is still free: there is enough room for them on the desktop. When it is not, they shrink
+    //    into the single zone they sit in most, which frees the zones for the windows that need one.
+    for (size_t i : order) {
+        if (out[i] >= 0) continue;
+        int k = windows[i].keep;
+        if (k >= 0 && k < (int)g.combos.size() && g.combos[k].zones.size() > 1) {
+            if (isFree(g.combos[k].actual)) {
+                out[i] = k;
+                placed.push_back(g.combos[k].actual);
+            } else {
+                int s = bestSingle(windows[i].rect);  // spans 2+ zones with no room: shrink into the one it covers most
+                if (s >= 0) { out[i] = s; placed.push_back(g.combos[s].actual); }
+            }
+        }
+    }
+    // 3. The rest — floating windows, and the ones that could neither keep nor shrink — take the
+    //    free single zone that matches their rect best.
+    for (size_t i : order) {
+        if (out[i] >= 0) continue;
         int best = -1;
         double bestIoU = -1;
         for (int k = 0; k < (int)g.combos.size(); ++k) {
-            if (!eligible(k)) continue;
+            if (g.combos[k].zones.size() != 1) continue;
             const RECT& r = g.combos[k].actual;
             if (!isFree(r)) continue;
             double v = IoU(r, windows[i].rect);

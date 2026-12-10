@@ -824,13 +824,13 @@ static long long RectArea(const RECT& r) {
     return (long long)std::max(0L, r.right - r.left) * std::max(0L, r.bottom - r.top);
 }
 
-// One press: every open window goes into a single zone of its own, and no two windows ever share
-// one. A window that spans two or more zones is shrunk into the one zone it sits in most, which
-// frees the zones it covered for the windows that still need one. Windows keep their own monitor
-// when it has a layout and room for them; the rest — the ones that did not fit, or sit on a monitor
-// without a layout — spread over the other monitors, largest first, into the free single zone that
-// fits their size best. When there are still more windows than zones, the leftovers are cascaded so
-// every title bar stays visible.
+// One press: every open window goes into the zones, and no two windows ever share one. A window
+// that spans two or more zones keeps its combination — and its size — when the desktop has room
+// for it; it shrinks into the one zone it sits in most only when the space it covers is needed by
+// a window that sits in a single zone. Windows keep their own monitor when it has a layout and room
+// for them; the rest — the ones that did not fit, or sit on a monitor without a layout — spread
+// over the other monitors, largest first, into the free zone that fits their size best. When there
+// are still more windows than zones, the leftovers are cascaded so every title bar stays visible.
 void OrganizeAll() {
     std::string vd = CurrentVirtualDesktop();
     if (vd != g_vd) {  // the virtual desktop changed since the last reload
@@ -846,8 +846,9 @@ void OrganizeAll() {
     struct Placement { size_t mon = SIZE_MAX; int combo = -1; };
     std::vector<Placement> plan(wins.size());
 
-    // First pass: each window is placed on its own monitor into a single zone, best fit by
-    // AssignToGrid. singlesOnly makes a window that spans several zones give up the extra zones.
+    // First pass: each window is placed on its own monitor, best fit by AssignToGrid. A window that
+    // spans several zones keeps its combination when there is room for it, and gives up the extra
+    // zones only when a window that sits in a single zone needs the space.
     for (size_t mi = 0; mi < g_mons.size(); ++mi) {
         if (!g_mons[mi].ok || g_mons[mi].grid.combos.empty()) continue;
         std::vector<WindowTarget> targets;
@@ -858,7 +859,7 @@ void OrganizeAll() {
             index.push_back(i);
         }
         if (targets.empty()) continue;
-        std::vector<int> p = AssignToGrid(g_mons[mi].grid, targets, true);
+        std::vector<int> p = AssignToGrid(g_mons[mi].grid, targets);
         for (size_t j = 0; j < p.size(); ++j) {
             if (p[j] < 0) continue;
             plan[index[j]] = Placement{ mi, p[j] };
@@ -866,9 +867,10 @@ void OrganizeAll() {
         }
     }
 
-    // Second pass: the windows that did not fit take a free combination on another monitor. The
-    // best size match wins; on a tie, the combination closest to where the window is now. Largest
-    // windows first, so they find room before the small ones take what is left.
+    // Second pass: the windows that did not fit take a free combination on another monitor — at
+    // their own size when one fits them. The best size match wins; on a tie, the combination closest
+    // to where the window is now. Largest windows first, so they find room before the small ones
+    // take what is left.
     std::vector<size_t> overflow;
     for (size_t i = 0; i < wins.size(); ++i)
         if (plan[i].combo < 0) overflow.push_back(i);
@@ -884,7 +886,6 @@ void OrganizeAll() {
         for (size_t mi = 0; mi < g_mons.size(); ++mi) {
             if (!g_mons[mi].ok) continue;
             for (int k = 0; k < (int)g_mons[mi].grid.combos.size(); ++k) {
-                if (g_mons[mi].grid.combos[k].zones.size() > 1) continue;  // single zones only, as in the first pass
                 const RECT& r = g_mons[mi].grid.combos[k].actual;
                 bool clash = false;
                 for (const RECT& p : placed[mi]) if (RectsOverlap(r, p)) { clash = true; break; }
@@ -912,7 +913,7 @@ void OrganizeAll() {
         MarkSnapped(wins[i].w, m, c);
     }
 
-    // More windows than free single zones: cascade the leftovers so every title bar stays visible
+    // More windows than free zones: cascade the leftovers so every title bar stays visible
     // instead of piling them on top of each other. They go on the monitor that holds the most of
     // them, stepped down-right from its top-left corner and brought to the front in turn, so the
     // ones behind still show their title bar and a sliver of content.

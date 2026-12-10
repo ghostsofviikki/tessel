@@ -281,9 +281,10 @@ int main() {
         RECT work{ 0, 0, 2880, 1704 };
         ComboGrid g = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);  // zones 0 1 / 2 3
         CHECK(g.combos.size() == 9);
-        int q0 = ByZones(g, "0"), q2 = ByZones(g, "2"), q3 = ByZones(g, "3");
+        int q0 = ByZones(g, "0"), q1 = ByZones(g, "1"), q2 = ByZones(g, "2"), q3 = ByZones(g, "3");
         RECT z0 = g.combos[q0].actual, z2 = g.combos[q2].actual, z3 = g.combos[q3].actual;
         RECT top = g.combos[ByZones(g, "0,1")].actual;
+        int topIdx = ByZones(g, "0,1");
         // No two placed combinations may overlap (a block covers the zones inside it).
         auto noOverlap = [&](const std::vector<int>& plan) {
             for (size_t a = 0; a < plan.size(); ++a) {
@@ -300,9 +301,10 @@ int main() {
         // ...and a floating window takes the zone it sits on.
         plan = AssignToGrid(g, { { z2, -1 } });
         CHECK(plan.size() == 1 && plan[0] == q2);
-        // A wide window takes the top pair; the bottom-row windows keep their own zones.
-        plan = AssignToGrid(g, { { top, -1 }, { z2, -1 }, { z3, -1 } });
-        CHECK(plan.size() == 3 && Zones(g, plan[0]) == "0,1" && plan[1] == q2 && plan[2] == q3);
+        // A window spanning two zones keeps its combination when there is room for it, alongside
+        // the windows that sit in single zones — it is not shrunk into one.
+        plan = AssignToGrid(g, { { top, topIdx }, { z2, q2 }, { z3, q3 } });
+        CHECK(plan.size() == 3 && plan[0] == topIdx && plan[1] == q2 && plan[2] == q3);
         noOverlap(plan);
         // Ten windows on four zones: only four fit without overlapping, the rest are left alone.
         std::vector<WindowTarget> many;
@@ -316,26 +318,22 @@ int main() {
         plan = AssignToGrid(g, { { z0, q0 }, { z3, q0 } });
         CHECK(plan[0] == q0 && plan[1] >= 0 && plan[1] != q0);
         noOverlap(plan);
-        // The largest window is matched first and keeps the pair; the small one takes a free zone.
-        plan = AssignToGrid(g, { { z0, -1 }, { top, -1 } });
-        CHECK(Zones(g, plan[1]) == "0,1" && plan[0] >= 0 && plan[0] != plan[1]);
+        // A wide window gives up the zones it spans only when a window that sits in a single zone
+        // needs the space: the window in zone 0 keeps its zone, the wide one shrinks into the zone
+        // it covers most.
+        plan = AssignToGrid(g, { { top, topIdx }, { z0, q0 } });
+        CHECK(plan[1] == q0 && plan[0] == q1);
         noOverlap(plan);
-        // singlesOnly: a window that spans zones shrinks into a single zone, freeing the rest.
-        int topIdx = ByZones(g, "0,1"), q1 = ByZones(g, "1");
-        // Kept in the top pair, it shrinks into one of the two zones it covered.
-        plan = AssignToGrid(g, { { top, topIdx } }, true);
-        CHECK(plan.size() == 1 && plan[0] >= 0 && g.combos[plan[0]].zones.size() == 1);
-        CHECK(plan[0] == q0 || plan[0] == q1);
+        // Two windows claiming the top pair: one keeps it, the other shrinks into a free single zone.
+        plan = AssignToGrid(g, { { top, topIdx }, { top, topIdx } });
+        CHECK(plan[0] == topIdx && plan[1] >= 0 && plan[1] != topIdx);
+        CHECK(g.combos[plan[1]].zones.size() == 1);
+        noOverlap(plan);
         // A wide floating window takes a single zone, never the pair.
-        plan = AssignToGrid(g, { { top, -1 } }, true);
+        plan = AssignToGrid(g, { { top, -1 } });
         CHECK(plan[0] >= 0 && g.combos[plan[0]].zones.size() == 1);
-        // Two windows claiming the top pair: one shrinks into it, the other into a free zone.
-        plan = AssignToGrid(g, { { top, topIdx }, { top, topIdx } }, true);
-        CHECK(plan[0] >= 0 && plan[1] >= 0 && plan[0] != plan[1]);
-        CHECK(g.combos[plan[0]].zones.size() == 1 && g.combos[plan[1]].zones.size() == 1);
-        noOverlap(plan);
-        // The same ten windows on the four single zones: only four fit, the rest are left as -1.
-        plan = AssignToGrid(g, many, true);
+        // The same ten windows: only the four single zones fit, the rest are left as -1.
+        plan = AssignToGrid(g, many);
         placedCount = 0;
         for (int k : plan) placedCount += k >= 0 ? 1 : 0;
         CHECK(plan.size() == 10 && placedCount == 4);
