@@ -17,6 +17,7 @@
 #include <shellscalingapi.h>
 #include <dwmapi.h>
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <climits>
 #include <cstdio>
@@ -888,7 +889,8 @@ static long long RectArea(const RECT& r) {
 // a window that sits in a single zone. Windows keep their own monitor when it has a layout and room
 // for them; the rest — the ones that did not fit, or sit on a monitor without a layout — spread
 // over the other monitors, largest first, into the free zone that fits their size best. When there
-// are still more windows than zones, the leftovers are cascaded so every title bar stays visible.
+// are still more windows than zones, the leftovers are shrunk into a grid on one monitor so every
+// one of them stays fully visible instead of being piled on top of the others.
 void OrganizeAll() {
     std::string vd = CurrentVirtualDesktop();
     if (vd != g_vd) {  // the virtual desktop changed since the last reload
@@ -963,7 +965,7 @@ void OrganizeAll() {
     }
 
     for (size_t i = 0; i < wins.size(); ++i) {
-        if (plan[i].combo < 0) continue;  // no zone for it: cascaded below
+        if (plan[i].combo < 0) continue;  // no zone for it: grid-tiled below
         const MonCtx& m = g_mons[plan[i].mon];
         const Combo& c = m.grid.combos[plan[i].combo];
         if (plan[i].mon == wins[i].mon && plan[i].combo == wins[i].keep && EqualRect(&wins[i].rect, &c.actual)) continue;  // already there
@@ -971,46 +973,61 @@ void OrganizeAll() {
         MarkSnapped(wins[i].w, m, c);
     }
 
-    // More windows than free zones: cascade the leftovers so every title bar stays visible
-    // instead of piling them on top of each other. They go on the monitor that holds the most of
-    // them, stepped down-right from its top-left corner and brought to the front in turn, so the
-    // ones behind still show their title bar and a sliver of content.
+    // More windows than free zones: showing every window comes first, so the leftovers are shrunk
+    // into a grid instead of being piled on top of each other. They go on the monitor that holds
+    // the most of them — and, on a tie, the one with the fewest windows already in zones, so the
+    // grid covers as little of the organized desktop as it can. The work area is cut into
+    // ceil(sqrt(n)) columns of equal cells; each window keeps its shape, scaled down to fit its
+    // cell and centred in it, and is never grown. Biggest window first, into the first cells.
     std::vector<size_t> leftover;
     for (size_t i = 0; i < wins.size(); ++i)
         if (plan[i].combo < 0) leftover.push_back(i);
     if (!leftover.empty() && !g_mons.empty()) {
-        std::vector<size_t> count(g_mons.size(), 0);
-        for (size_t i : leftover) if (wins[i].mon != SIZE_MAX) count[wins[i].mon]++;
+        std::vector<size_t> leftCount(g_mons.size(), 0), placedCount(g_mons.size(), 0);
+        for (size_t i : leftover) if (wins[i].mon != SIZE_MAX) leftCount[wins[i].mon]++;
+        for (size_t i = 0; i < wins.size(); ++i)
+            if (plan[i].combo >= 0) placedCount[plan[i].mon]++;
         size_t mon = SIZE_MAX;
         size_t most = 0;
-        for (size_t mi = 0; mi < g_mons.size(); ++mi)
-            if (count[mi] > most) { most = count[mi]; mon = mi; }
+        for (size_t mi = 0; mi < g_mons.size(); ++mi) {
+            if (leftCount[mi] == 0) continue;
+            if (mon == SIZE_MAX || leftCount[mi] > most ||
+                (leftCount[mi] == most && placedCount[mi] < placedCount[mon])) { most = leftCount[mi]; mon = mi; }
+        }
         if (mon == SIZE_MAX) {  // none of them reported a monitor: the first one with a layout
             mon = 0;
             for (size_t mi = 0; mi < g_mons.size(); ++mi) if (g_mons[mi].ok) { mon = mi; break; }
         }
         const RECT& work = g_mons[mon].work;
-        UINT dpiX = 96, dpiY = 96;
-        if (FAILED(GetDpiForMonitor(g_mons[mon].h, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) { dpiX = dpiY = 96; }
-        int step = MulDiv(60, (int)dpiX, 96);  // a title bar plus a visible strip of content, scaled to the monitor
-        // Biggest first: the largest window goes to the back of the stack and the smallest to the
-        // front, so no window is ever hidden behind a bigger one. Each still shows its title bar and
-        // a strip of content, and the front-most one is fully visible.
+        size_t n = leftover.size();
+        size_t cols = (size_t)std::ceil(std::sqrt((double)n));
+        size_t rows = (n + cols - 1) / cols;
+        // Biggest first: the largest window gets the first cell, the smallest the last one used.
         std::stable_sort(leftover.begin(), leftover.end(), [&](size_t a, size_t b) {
             return RectArea(wins[a].rect) > RectArea(wins[b].rect);
         });
-        for (size_t n = 0; n < leftover.size(); ++n) {
-            size_t i = leftover[n];
+        long long ww = std::max(1LL, (long long)(work.right - work.left));
+        long long wh = std::max(1LL, (long long)(work.bottom - work.top));
+        for (size_t k = 0; k < n; ++k) {
+            size_t i = leftover[k];
+            // The cell: the work area cut into cols x rows, neighbouring cells sharing their edges.
+            long long cl = work.left + (long long)(k % cols) * ww / (long long)cols;
+            long long ct = work.top + (long long)(k / cols) * wh / (long long)rows;
+            long long cr = work.left + (long long)(k % cols + 1) * ww / (long long)cols;
+            long long cb = work.top + (long long)(k / cols + 1) * wh / (long long)rows;
+            long long cw = std::max(1LL, cr - cl), ch = std::max(1LL, cb - ct);
             RECT r = wins[i].rect;
-            long long w = std::min((long long)(r.right - r.left), (long long)(work.right - work.left));
-            long long h = std::min((long long)(r.bottom - r.top), (long long)(work.bottom - work.top));
-            w = std::max(1LL, w);
-            h = std::max(1LL, h);
-            long long x = (long long)work.left + (long long)n * step;
-            long long y = (long long)work.top + (long long)n * step;
-            x = std::min(x, (long long)work.right - 1);  // keep the top-left, and so the title bar, on the monitor
-            y = std::min(y, (long long)work.bottom - 1);
-            PlaceWindow(wins[i].w, RECT{ (LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h) });
+            long long rw = std::max(1LL, (long long)(r.right - r.left));
+            long long rh = std::max(1LL, (long long)(r.bottom - r.top));
+            // Keep the shape: scale down to fit the cell when it is bigger, never grow, centred in it.
+            if (rw > cw || rh > ch) {
+                double s = std::min((double)cw / (double)rw, (double)ch / (double)rh);
+                rw = std::max(1LL, (long long)(rw * s));
+                rh = std::max(1LL, (long long)(rh * s));
+            }
+            long long x = cl + (cw - rw) / 2;
+            long long y = ct + (ch - rh) / 2;
+            PlaceWindow(wins[i].w, RECT{ (LONG)x, (LONG)y, (LONG)(x + rw), (LONG)(y + rh) });
             SetWindowPos(wins[i].w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
     }
