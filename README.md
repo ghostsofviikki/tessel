@@ -104,11 +104,12 @@ Dialogs, maximized windows, tool windows and excluded apps are left alone, and e
 
 ## Organizing all windows at once
 
-Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all windows**. Every open window goes into a zone or combination of its own, and no two windows ever share one:
+Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all windows**. Every open window goes into a single zone of its own, and no two windows ever share one:
 
-- **Already in a zone:** it stays there.
-- **Not in a zone:** the window takes the free combination that matches its size and position best, so a wide window gets a pair and a small one a single zone. The largest windows are matched first, so they find a combination big enough before the small ones take the singles.
-- **More windows than zones:** the extra ones move to another monitor that still has a free combination, so nothing is left lying on top of another window. With several monitors the windows are spread across all of them. Only when every monitor is full are the leftovers left where they are.
+- **Spans two or more zones:** it shrinks into the single zone it sits in most, which frees the zones it covered for the windows that still need one.
+- **Already in a single zone:** it stays there.
+- **Not in a zone:** the window takes the free single zone that matches its size and position best. The largest windows are matched first.
+- **More windows than zones:** the extra ones move to another monitor that still has a free single zone, so nothing is left lying on top of another window. With several monitors the windows are spread across all of them. When every monitor is full, the leftovers are cascaded down-right from the corner of the monitor that holds the most of them, each brought to the front in turn, so every title bar and a sliver of its content stays visible.
 - **Left alone:** maximized, minimized, dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
 
 The hotkey is configurable: set `organize_hotkey` in `tes.ini`. Empty turns it off; the tray menu item always works.

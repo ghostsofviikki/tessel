@@ -51,8 +51,11 @@ bool RectsOverlap(const RECT& a, const RECT& b);
 // A window that already sits in one (keep >= 0) keeps it when that is still possible; the rest are
 // matched largest first. The result has one combo index per window, -1 for a window that is left
 // as it is (no combination is free without overlapping one already taken).
+// singlesOnly: only single-zone combinations may be taken. A window that spans two or more zones
+// (keep is a multi-zone combo, or it would otherwise match one) is shrunk into the single zone it
+// sits in most, which frees the zones it covered for the windows that still need one.
 struct WindowTarget { RECT rect; int keep = -1; };
-std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows);
+std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows, bool singlesOnly = false);
 // The combination in `to` that corresponds to combination idx of `from` after a layout change:
 // the same cells and zones when the grid shape is unchanged, otherwise the closest by relative position.
 int MapCombo(const ComboGrid& from, int idx, const ComboGrid& to);

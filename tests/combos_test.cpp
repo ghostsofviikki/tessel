@@ -320,6 +320,27 @@ int main() {
         plan = AssignToGrid(g, { { z0, -1 }, { top, -1 } });
         CHECK(Zones(g, plan[1]) == "0,1" && plan[0] >= 0 && plan[0] != plan[1]);
         noOverlap(plan);
+        // singlesOnly: a window that spans zones shrinks into a single zone, freeing the rest.
+        int topIdx = ByZones(g, "0,1"), q1 = ByZones(g, "1");
+        // Kept in the top pair, it shrinks into one of the two zones it covered.
+        plan = AssignToGrid(g, { { top, topIdx } }, true);
+        CHECK(plan.size() == 1 && plan[0] >= 0 && g.combos[plan[0]].zones.size() == 1);
+        CHECK(plan[0] == q0 || plan[0] == q1);
+        // A wide floating window takes a single zone, never the pair.
+        plan = AssignToGrid(g, { { top, -1 } }, true);
+        CHECK(plan[0] >= 0 && g.combos[plan[0]].zones.size() == 1);
+        // Two windows claiming the top pair: one shrinks into it, the other into a free zone.
+        plan = AssignToGrid(g, { { top, topIdx }, { top, topIdx } }, true);
+        CHECK(plan[0] >= 0 && plan[1] >= 0 && plan[0] != plan[1]);
+        CHECK(g.combos[plan[0]].zones.size() == 1 && g.combos[plan[1]].zones.size() == 1);
+        noOverlap(plan);
+        // The same ten windows on the four single zones: only four fit, the rest are left as -1.
+        plan = AssignToGrid(g, many, true);
+        placedCount = 0;
+        for (int k : plan) placedCount += k >= 0 ? 1 : 0;
+        CHECK(plan.size() == 10 && placedCount == 4);
+        for (int k : plan) if (k >= 0) CHECK(g.combos[k].zones.size() == 1);
+        noOverlap(plan);
     }
 
     // Save / apply round trip on a temp copy of FancyZones-style files.

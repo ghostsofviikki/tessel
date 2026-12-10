@@ -229,7 +229,7 @@ bool RectsOverlap(const RECT& a, const RECT& b) {
     return w > 0 && h > 0;
 }
 
-std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows) {
+std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows, bool singlesOnly) {
     std::vector<int> out(windows.size(), -1);
     if (g.combos.empty()) return out;
     // The actual rects placed so far. Combinations overlap each other (a 2x2 block covers the zones
@@ -240,18 +240,47 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
         for (const RECT& p : placed) if (RectsOverlap(r, p)) return false;
         return true;
     };
+    // singlesOnly restricts the assignment to single zones, so a window spanning two or more zones
+    // gives up the extra zones and frees them for the windows that still need one.
+    auto eligible = [&](int k) { return !singlesOnly || g.combos[k].zones.size() == 1; };
+    // The free single zone a window should shrink into: the one it covers the most (so it stays
+    // where it was), then the one whose centre is nearest, so the choice is deterministic.
+    auto bestSingle = [&](const RECT& wr) {
+        int best = -1;
+        long long bestCover = -1;
+        long long bestDist = LLONG_MAX;
+        POINT wc{ (wr.left + wr.right) / 2, (wr.top + wr.bottom) / 2 };
+        for (int k = 0; k < (int)g.combos.size(); ++k) {
+            if (!eligible(k)) continue;
+            const RECT& r = g.combos[k].actual;
+            if (!isFree(r)) continue;
+            long long iw = (long long)std::min(wr.right, r.right) - (long long)std::max(wr.left, r.left);
+            long long ih = (long long)std::min(wr.bottom, r.bottom) - (long long)std::max(wr.top, r.top);
+            long long cover = (iw > 0 && ih > 0) ? iw * ih : 0;
+            long long dx = (long long)((r.left + r.right) / 2) - wc.x, dy = (long long)((r.top + r.bottom) / 2) - wc.y;
+            long long dist = dx * dx + dy * dy;
+            if (cover > bestCover || (cover == bestCover && dist < bestDist)) { bestCover = cover; bestDist = dist; best = k; }
+        }
+        return best;
+    };
     // Biggest first: it finds a combination of its size before the small ones take the singles.
     std::vector<size_t> order(windows.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return Area(windows[a].rect) > Area(windows[b].rect); });
 
     // Windows already snapped keep their combination, as long as it does not overlap a placed one.
+    // In singlesOnly a window that spans several zones cannot keep it; it shrinks into one zone.
     std::vector<size_t> todo;
     for (size_t i : order) {
         int k = windows[i].keep;
-        if (k >= 0 && k < (int)g.combos.size() && isFree(g.combos[k].actual)) {  // already snapped: leave it there
+        bool valid = k >= 0 && k < (int)g.combos.size();
+        if (valid && eligible(k) && isFree(g.combos[k].actual)) {  // already snapped: leave it there
             out[i] = k;
             placed.push_back(g.combos[k].actual);
+        } else if (valid && singlesOnly && g.combos[k].zones.size() > 1) {
+            int s = bestSingle(windows[i].rect);  // spans 2+ zones: shrink into the one it covers most
+            if (s >= 0) { out[i] = s; placed.push_back(g.combos[s].actual); }
+            else todo.push_back(i);
         } else {
             todo.push_back(i);
         }
@@ -261,6 +290,7 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
         int best = -1;
         double bestIoU = -1;
         for (int k = 0; k < (int)g.combos.size(); ++k) {
+            if (!eligible(k)) continue;
             const RECT& r = g.combos[k].actual;
             if (!isFree(r)) continue;
             double v = IoU(r, windows[i].rect);

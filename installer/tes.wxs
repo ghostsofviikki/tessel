@@ -14,12 +14,12 @@
   to the MSI one forever. Removing the HKLM entry needs an elevated install.
 
   Build (from the installer\ folder):
-    wix build tes.wxs -dcl high -ext ..\.wix\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll -o dist\Tes-1.1.2.msi
-  Install: msiexec /i Tes-1.1.2.msi /qn
+    wix build tes.wxs -dcl high -ext ..\.wix\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll -o dist\Tes-1.1.3.msi
+  Install: msiexec /i Tes-1.1.3.msi /qn
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Tes"
-           Version="1.1.2"
+           Version="1.1.3"
            UpgradeCode="909DA51A-81A0-4291-909A-1B4F40D5AC99"
            Manufacturer="Tes"
            Scope="perUser"

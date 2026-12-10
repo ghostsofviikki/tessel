@@ -13,6 +13,7 @@
 #include "store.h"
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shellscalingapi.h>
 #include <dwmapi.h>
 #include <algorithm>
 #include <map>
@@ -818,10 +819,13 @@ static long long RectArea(const RECT& r) {
     return (long long)std::max(0L, r.right - r.left) * std::max(0L, r.bottom - r.top);
 }
 
-// One press: every open window goes into a zone or combination of its own, and no two windows ever
-// share one. Windows keep their own monitor when it has a layout and room for them; the rest — the
-// ones that did not fit, or sit on a monitor without a layout — spread over the other monitors,
-// largest first, into the free combination that fits their size best.
+// One press: every open window goes into a single zone of its own, and no two windows ever share
+// one. A window that spans two or more zones is shrunk into the one zone it sits in most, which
+// frees the zones it covered for the windows that still need one. Windows keep their own monitor
+// when it has a layout and room for them; the rest — the ones that did not fit, or sit on a monitor
+// without a layout — spread over the other monitors, largest first, into the free single zone that
+// fits their size best. When there are still more windows than zones, the leftovers are cascaded so
+// every title bar stays visible.
 void OrganizeAll() {
     std::string vd = CurrentVirtualDesktop();
     if (vd != g_vd) {  // the virtual desktop changed since the last reload
@@ -837,7 +841,8 @@ void OrganizeAll() {
     struct Placement { size_t mon = SIZE_MAX; int combo = -1; };
     std::vector<Placement> plan(wins.size());
 
-    // First pass: each window is placed on its own monitor, best fit by AssignToGrid.
+    // First pass: each window is placed on its own monitor into a single zone, best fit by
+    // AssignToGrid. singlesOnly makes a window that spans several zones give up the extra zones.
     for (size_t mi = 0; mi < g_mons.size(); ++mi) {
         if (!g_mons[mi].ok || g_mons[mi].grid.combos.empty()) continue;
         std::vector<WindowTarget> targets;
@@ -848,7 +853,7 @@ void OrganizeAll() {
             index.push_back(i);
         }
         if (targets.empty()) continue;
-        std::vector<int> p = AssignToGrid(g_mons[mi].grid, targets);
+        std::vector<int> p = AssignToGrid(g_mons[mi].grid, targets, true);
         for (size_t j = 0; j < p.size(); ++j) {
             if (p[j] < 0) continue;
             plan[index[j]] = Placement{ mi, p[j] };
@@ -874,6 +879,7 @@ void OrganizeAll() {
         for (size_t mi = 0; mi < g_mons.size(); ++mi) {
             if (!g_mons[mi].ok) continue;
             for (int k = 0; k < (int)g_mons[mi].grid.combos.size(); ++k) {
+                if (g_mons[mi].grid.combos[k].zones.size() > 1) continue;  // single zones only, as in the first pass
                 const RECT& r = g_mons[mi].grid.combos[k].actual;
                 bool clash = false;
                 for (const RECT& p : placed[mi]) if (RectsOverlap(r, p)) { clash = true; break; }
@@ -893,12 +899,54 @@ void OrganizeAll() {
     }
 
     for (size_t i = 0; i < wins.size(); ++i) {
-        if (plan[i].combo < 0) continue;  // nowhere to go: every combination on every monitor is taken
+        if (plan[i].combo < 0) continue;  // no zone for it: cascaded below
         const MonCtx& m = g_mons[plan[i].mon];
         const Combo& c = m.grid.combos[plan[i].combo];
         if (plan[i].mon == wins[i].mon && plan[i].combo == wins[i].keep && EqualRect(&wins[i].rect, &c.actual)) continue;  // already there
         PlaceWindow(wins[i].w, c.actual);
         MarkSnapped(wins[i].w, m, c);
+    }
+
+    // More windows than free single zones: cascade the leftovers so every title bar stays visible
+    // instead of piling them on top of each other. They go on the monitor that holds the most of
+    // them, stepped down-right from its top-left corner and brought to the front in turn, so the
+    // ones behind still show their title bar and a sliver of content.
+    std::vector<size_t> leftover;
+    for (size_t i = 0; i < wins.size(); ++i)
+        if (plan[i].combo < 0) leftover.push_back(i);
+    if (!leftover.empty() && !g_mons.empty()) {
+        std::vector<size_t> count(g_mons.size(), 0);
+        for (size_t i : leftover) if (wins[i].mon != SIZE_MAX) count[wins[i].mon]++;
+        size_t mon = SIZE_MAX;
+        size_t most = 0;
+        for (size_t mi = 0; mi < g_mons.size(); ++mi)
+            if (count[mi] > most) { most = count[mi]; mon = mi; }
+        if (mon == SIZE_MAX) {  // none of them reported a monitor: the first one with a layout
+            mon = 0;
+            for (size_t mi = 0; mi < g_mons.size(); ++mi) if (g_mons[mi].ok) { mon = mi; break; }
+        }
+        const RECT& work = g_mons[mon].work;
+        UINT dpiX = 96, dpiY = 96;
+        if (FAILED(GetDpiForMonitor(g_mons[mon].h, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) { dpiX = dpiY = 96; }
+        int step = MulDiv(36, (int)dpiX, 96);  // a title bar plus a sliver of content, scaled to the monitor
+        std::stable_sort(leftover.begin(), leftover.end(), [&](size_t a, size_t b) {
+            if (wins[a].rect.top != wins[b].rect.top) return wins[a].rect.top < wins[b].rect.top;
+            return wins[a].rect.left < wins[b].rect.left;
+        });
+        for (size_t n = 0; n < leftover.size(); ++n) {
+            size_t i = leftover[n];
+            RECT r = wins[i].rect;
+            long long w = std::min((long long)(r.right - r.left), (long long)(work.right - work.left));
+            long long h = std::min((long long)(r.bottom - r.top), (long long)(work.bottom - work.top));
+            w = std::max(1LL, w);
+            h = std::max(1LL, h);
+            long long x = (long long)work.left + (long long)n * step;
+            long long y = (long long)work.top + (long long)n * step;
+            x = std::min(x, (long long)work.right - 1);  // keep the top-left, and so the title bar, on the monitor
+            y = std::min(y, (long long)work.bottom - 1);
+            PlaceWindow(wins[i].w, RECT{ (LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h) });
+            SetWindowPos(wins[i].w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
     }
 }
 
