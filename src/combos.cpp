@@ -261,6 +261,25 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
         }
         return best;
     };
+    // Another free combination with the same span as the window's current one: a wide window keeps its
+    // width when a neighbour already took its combination, by moving to an equivalent free one instead of
+    // collapsing. Best match to where it sits, then nearest, so the choice is deterministic.
+    auto bestMulti = [&](const RECT& wr, int wantZones) {
+        int best = -1;
+        double bestIoU = -1;
+        long long bestDist = LLONG_MAX;
+        POINT wc{ (wr.left + wr.right) / 2, (wr.top + wr.bottom) / 2 };
+        for (int k = 0; k < (int)g.combos.size(); ++k) {
+            if ((int)g.combos[k].zones.size() != wantZones) continue;
+            const RECT& r = g.combos[k].actual;
+            if (!isFree(r)) continue;
+            double v = IoU(r, wr);
+            long long dx = (long long)((r.left + r.right) / 2) - wc.x, dy = (long long)((r.top + r.bottom) / 2) - wc.y;
+            long long dist = dx * dx + dy * dy;
+            if (v > bestIoU || (v == bestIoU && dist < bestDist)) { bestIoU = v; bestDist = dist; best = k; }
+        }
+        return best;
+    };
     // Biggest first: it finds room for its size before the small ones take what is left.
     std::vector<size_t> order(windows.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
@@ -269,8 +288,9 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
     // 1. Windows spanning two or more zones claim their combination — and their size — first, while its
     //    rect is still free: the desktop has room for them. Claiming their space before the compact
     //    windows means a window that sits in a single zone yields when it overlaps one of these, instead
-    //    of the wide one shrinking. A span whose rect a bigger span already took shrinks into the single
-    //    zone it sits in most.
+    //    of the wide one shrinking. When a neighbour already took this combination, the wide window moves
+    //    to another free combination of the same span to keep its width, and shrinks into a single zone
+    //    only when no equivalent is left.
     for (size_t i : order) {
         int k = windows[i].keep;
         if (k >= 0 && k < (int)g.combos.size() && g.combos[k].zones.size() > 1) {
@@ -278,8 +298,12 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
                 out[i] = k;
                 placed.push_back(g.combos[k].actual);
             } else {
-                int s = bestSingle(windows[i].rect);  // spans 2+ zones with no room: shrink into the one it covers most
-                if (s >= 0) { out[i] = s; placed.push_back(g.combos[s].actual); }
+                int m = bestMulti(windows[i].rect, (int)g.combos[k].zones.size());  // keep the width: another free combination of the same span
+                if (m >= 0) { out[i] = m; placed.push_back(g.combos[m].actual); }
+                else {
+                    int s = bestSingle(windows[i].rect);  // no equivalent left: shrink into the zone it covers most
+                    if (s >= 0) { out[i] = s; placed.push_back(g.combos[s].actual); }
+                }
             }
         }
     }

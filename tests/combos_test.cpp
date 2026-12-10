@@ -323,10 +323,11 @@ int main() {
         plan = AssignToGrid(g, { { top, topIdx }, { z1, q1 } });
         CHECK(plan[0] == topIdx && plan[1] >= 0 && plan[1] != q1 && g.combos[plan[1]].zones.size() == 1);
         noOverlap(plan);
-        // Two windows claiming the top pair: one keeps it, the other shrinks into a free single zone.
+        // Two windows claiming the top pair: one keeps it, the other moves to another free combination
+        // of the same span (the bottom pair) rather than collapsing into a single zone.
         plan = AssignToGrid(g, { { top, topIdx }, { top, topIdx } });
         CHECK(plan[0] == topIdx && plan[1] >= 0 && plan[1] != topIdx);
-        CHECK(g.combos[plan[1]].zones.size() == 1);
+        CHECK(g.combos[plan[1]].zones.size() == 2);
         noOverlap(plan);
         // A wide floating window takes a single zone, never the pair.
         plan = AssignToGrid(g, { { top, -1 } });
