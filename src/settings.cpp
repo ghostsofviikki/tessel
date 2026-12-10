@@ -1,7 +1,6 @@
 #include "settings.h"
 #include "app.h"
 #include "editor.h"
-#include "hotkeys.h"
 #include "icon.h"
 #include "preview.h"
 #include "snap.h"
@@ -15,7 +14,7 @@
 
 namespace {
 
-enum Kind { W_SECTION, W_TEXT, W_DIM, W_TOGGLE, W_SEG, W_BUTTON, W_PRIMARY, W_SWATCH, W_THUMB, W_LINK, W_VALUE, W_HOTKEY };
+enum Kind { W_SECTION, W_TEXT, W_DIM, W_TOGGLE, W_SEG, W_BUTTON, W_PRIMARY, W_SWATCH, W_THUMB, W_LINK, W_VALUE };
 
 enum Id {
     ID_NONE = -1,
@@ -27,7 +26,6 @@ enum Id {
     ID_SEG_EDGE = 800,     // + option (groups of 10)
     ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830, ID_SEG_EDGES = 840,
     ID_LINK_INI = 900, ID_LINK_FOLDER,
-    ID_HK_SNAP = 920, ID_HK_JUMP, ID_HK_EDITOR, ID_HK_ORGANIZE,
     MENU_APPLY = 1, MENU_EDIT, MENU_DELETE,
 };
 
@@ -48,18 +46,17 @@ const Palette kDark{ RGB(32, 32, 32), RGB(44, 44, 44), RGB(255, 255, 255), RGB(1
 const Palette kLight{ RGB(243, 243, 243), RGB(255, 255, 255), RGB(27, 27, 27), RGB(96, 96, 96), RGB(225, 225, 225),
                       RGB(240, 240, 240), RGB(226, 226, 226), RGB(232, 232, 232), RGB(0, 103, 192), RGB(255, 255, 255) };
 
-constexpr int kW = 1000, kH = 952;  // client size in 96-dpi units
+constexpr int kW = 1000, kH = 796;  // client size in 96-dpi units
 
 HWND s_wnd;
 double s_scale = 1;
-double s_fit = 1;  // extra shrink when the window is taller than its monitor
 bool s_dark;
 size_t s_mon;
 int s_scroll, s_hover = ID_NONE;
 HICON s_iconSmall, s_iconBig;
 
 const Palette& P() { return s_dark ? kDark : kLight; }
-int S(double v) { return (int)(v * s_scale * s_fit + 0.5); }
+int S(double v) { return (int)(v * s_scale + 0.5); }
 
 bool AppsUseDarkTheme() {
     DWORD light = 1, size = sizeof(light);
@@ -77,7 +74,7 @@ COLORREF Mix(COLORREF a, COLORREF b, double t) {
 
 RECT R(int x, int y, int w, int h) { return RECT{ S(x), S(y), S(x + w), S(y + h) }; }
 
-RECT GalleryRect() { return R(40, 120, 480, 690); }
+RECT GalleryRect() { return R(40, 120, 480, 520); }
 
 const MonCtx* Mon() { return s_mon < g_mons.size() ? &g_mons[s_mon] : nullptr; }
 
@@ -89,67 +86,6 @@ std::wstring HotkeyLabel(std::wstring s) {
         up = c == L'+';
     }
     return out;
-}
-
-// The jump keys as one combination: the snap modifiers plus the jump modifiers.
-std::wstring JumpModsLabel() {
-    UINT a = 0, b = 0;
-    hotkeys::ParseMods(g_cfg.snapHotkey, a);
-    hotkeys::ParseMods(g_cfg.jumpHotkey, b);
-    return HotkeyLabel(hotkeys::ModsToString(a | b));
-}
-
-// ---------- shortcut capture ----------
-
-constexpr const wchar_t* kHkKeys[] = { L"snap_hotkey", L"jump_hotkey", L"editor_hotkey", L"organize_hotkey" };
-int s_capture = -1;  // the ID_HK_* row being captured, or -1
-UINT s_capMods = 0, s_capVk = 0;
-
-bool IsHotkeyRow(int id) { return id >= ID_HK_SNAP && id <= ID_HK_ORGANIZE; }
-
-std::wstring CaptureText() {
-    std::wstring m = hotkeys::ModsToString(s_capMods);
-    bool full = s_capture == ID_HK_EDITOR || s_capture == ID_HK_ORGANIZE;
-    if (full && s_capVk) return hotkeys::HotkeyToString(s_capMods, s_capVk);
-    if (!m.empty()) return m + (full ? L" + key…" : L" + arrows");
-    return L"Press keys… (Esc cancels)";
-}
-
-void StartCapture(int id) {
-    s_capture = id;
-    s_capMods = 0;
-    s_capVk = 0;
-    SuspendHotkeys();  // registered hotkeys and the keyboard hook would eat the keys
-}
-
-void EndCapture() {
-    s_capture = -1;
-    s_capMods = 0;
-    s_capVk = 0;
-    ResumeHotkeys();
-}
-
-void CaptureKey(UINT vk) {
-    if (vk == VK_ESCAPE) {
-        EndCapture();
-        InvalidateRect(s_wnd, nullptr, FALSE);
-        return;
-    }
-    if (UINT bit = hotkeys::ModBitFromVk(vk)) {
-        s_capMods |= bit;
-        InvalidateRect(s_wnd, nullptr, FALSE);
-        return;
-    }
-    bool full = s_capture == ID_HK_EDITOR || s_capture == ID_HK_ORGANIZE;
-    if (s_capMods == 0 || (full && hotkeys::KeyToName(vk).empty())) {
-        EndCapture();  // a shortcut needs at least one modifier; right-click a row to turn it off
-        InvalidateRect(s_wnd, nullptr, FALSE);
-        return;
-    }
-    std::wstring value = full ? hotkeys::HotkeyToString(s_capMods, vk) : hotkeys::ModsToString(s_capMods);
-    SetSetting(kHkKeys[s_capture - ID_HK_SNAP], value);
-    EndCapture();
-    InvalidateRect(s_wnd, nullptr, FALSE);
 }
 
 // Gallery content in content coordinates (before scrolling). Returns the content height.
@@ -211,11 +147,15 @@ std::vector<Widget> Build() {
         w.push_back(x);
     }
     const CustomLayout* cur = Mon() ? AppliedCustom(*Mon()) : nullptr;
-    add(R(40, 826, 196, 36), ID_EDIT, W_PRIMARY, cur ? L"Edit layout & gap" : L"Create layout");
-    add(R(244, 826, 132, 36), ID_NEW, W_BUTTON, L"New layout");
-    add(R(384, 826, 136, 36), ID_SHOW, W_BUTTON, L"Show zones");
+    add(R(40, 656, 196, 36), ID_EDIT, W_PRIMARY, cur ? L"Edit layout & gap" : L"Create layout");
+    add(R(244, 656, 132, 36), ID_NEW, W_BUTTON, L"New layout");
+    add(R(384, 656, 136, 36), ID_SHOW, W_BUTTON, L"Show zones");
+    if (!g_cfg.editorHotkey.empty())
+        add(R(40, 700, 480, 22), ID_NONE, W_DIM, HotkeyLabel(g_cfg.editorHotkey) + L" opens the editor on the monitor under the mouse");
+    if (!g_cfg.organizeHotkey.empty())
+        add(R(40, 726, 480, 22), ID_NONE, W_DIM, HotkeyLabel(g_cfg.organizeHotkey) + L" puts every open window into the zones (or use the tray menu)");
 
-    // Right card: appearance, behavior, shortcuts and mouse.
+    // Right card: appearance, behavior and mouse.
     const int x = 576, cw = 192, row = 32;  // right column starts at x and is 384 wide; segmented controls are cw wide
     int y = 36;
     auto label = [&](const wchar_t* t, int width = 330) { add(R(x, y, width, row), ID_NONE, W_TEXT, t); };
@@ -241,46 +181,20 @@ std::vector<Widget> Build() {
     toggle(L"Highlight the zone while snapping", ID_T_HIGHLIGHT, g_cfg.overlay);
     y += 10;
     section(L"Behavior");
-    std::wstring snapLabel = g_cfg.snapHotkey.empty() ? std::wstring(L"Arrow snapping")
-                                                      : HotkeyLabel(g_cfg.snapHotkey) + L"+Arrow snapping";
-    toggle(snapLabel.c_str(), ID_T_ENABLED, g_cfg.enabled);
+    toggle(L"Win+Arrow snapping", ID_T_ENABLED, g_cfg.enabled);
     toggle(L"Start with Windows", ID_T_AUTOSTART, AutostartEnabled());
     toggle(L"Run as administrator", ID_T_ADMIN, IsSelfElevated());
     toggle(L"Move windows when the layout changes", ID_T_REFLOW, g_cfg.reflow);
     toggle(L"Snap new windows into the grid", ID_T_NEWWIN, g_cfg.snapNew);
     toggle(L"Open apps in the zone they used last", ID_T_LASTZONE, g_cfg.rememberZones);
-    if (!g_cfg.snapHotkey.empty() && !g_cfg.jumpHotkey.empty()) {
-        std::wstring jumpLabel = JumpModsLabel() + L"+Arrow jumps a whole zone";
-        toggle(jumpLabel.c_str(), ID_T_ALTJUMP, g_cfg.altJump);
-    }
+    toggle(L"Win+Alt+Arrow jumps a whole zone", ID_T_ALTJUMP, g_cfg.altJump);
     seg(L"At the screen edge", ID_SEG_EDGE, { L"Monitor", L"Wrap", L"Stop" },
         g_cfg.edgeH == L"wrap" ? 1 : g_cfg.edgeH == L"stop" ? 2 : 0);
-    std::wstring upLabel = g_cfg.snapHotkey.empty() ? std::wstring(L"Up at the top")
-                          : HotkeyLabel(g_cfg.snapHotkey) + L"+Up at the top";
-    std::wstring downLabel = g_cfg.snapHotkey.empty() ? std::wstring(L"Down at the bottom")
-                             : HotkeyLabel(g_cfg.snapHotkey) + L"+Down at the bottom";
-    seg(upLabel.c_str(), ID_SEG_UP, { L"Monitor", L"Maximize", L"Nothing" },
+    seg(L"Win+Up at the top", ID_SEG_UP, { L"Monitor", L"Maximize", L"Nothing" },
         g_cfg.edgeV == L"monitor" ? 0 : g_cfg.upAtTop == L"maximize" ? 1 : 2);
-    seg(downLabel.c_str(), ID_SEG_DOWN, { L"Monitor", L"Minimize", L"Nothing" },
+    seg(L"Win+Down at the bottom", ID_SEG_DOWN, { L"Monitor", L"Minimize", L"Nothing" },
         g_cfg.edgeV == L"monitor" ? 0 : g_cfg.downAtBottom == L"minimize" ? 1 : 2);
     seg(L"Largest combination", ID_SEG_SPAN, { L"2 × 2", L"3 wide" }, g_cfg.maxSpan >= 3 ? 1 : 0);
-    y += 10;
-    section(L"Shortcuts");
-    // Click a row, then press the new combination; right-click a row to turn the shortcut off.
-    auto hotkeyRow = [&](const wchar_t* t, int id, std::wstring value) {
-        label(t, 196);
-        if (id == s_capture) value = CaptureText();
-        add(R(x + 384 - 180, y + 3, 180, 26), id, W_HOTKEY, std::move(value), id == s_capture);
-        y += row;
-    };
-    hotkeyRow(L"Arrow snapping", ID_HK_SNAP,
-              g_cfg.snapHotkey.empty() ? std::wstring(L"Off") : HotkeyLabel(g_cfg.snapHotkey) + L" + arrows");
-    hotkeyRow(L"Jump a whole zone", ID_HK_JUMP,
-              g_cfg.snapHotkey.empty() || g_cfg.jumpHotkey.empty() ? std::wstring(L"Off")
-                  : JumpModsLabel() + L" + arrows");
-    hotkeyRow(L"Layout editor", ID_HK_EDITOR, g_cfg.editorHotkey.empty() ? std::wstring(L"Off") : HotkeyLabel(g_cfg.editorHotkey));
-    hotkeyRow(L"Organize all windows", ID_HK_ORGANIZE,
-              g_cfg.organizeHotkey.empty() ? std::wstring(L"Off") : HotkeyLabel(g_cfg.organizeHotkey));
     y += 10;
     section(L"Mouse");
     toggle(L"Drag + right-click snaps to zones", ID_T_DRAG, g_cfg.dragSnap);
@@ -399,11 +313,6 @@ void Paint(HDC dc, RECT client) {
             SelectObject(dc, note);
             Text(dc, w.text, w.r, w.on ? p.onAccent : p.text, DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
             break;
-        case W_HOTKEY:
-            Round(dc, w.r, hot ? p.ctrlHot : p.ctrl, S(6), w.on ? p.accent : p.border);
-            SelectObject(dc, note);
-            Text(dc, w.text, w.r, w.on ? p.accent : p.text, DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS);
-            break;
         case W_TOGGLE: {
             int h = w.r.bottom - w.r.top;
             if (w.on) Round(dc, w.r, hot ? Mix(p.accent, RGB(255, 255, 255), 0.15) : p.accent, h);
@@ -503,7 +412,6 @@ void Click(int id) {
     else if (id == ID_AREA_DEC || id == ID_AREA_INC)
         SetSetting(L"snap_area_px", std::to_wstring(std::clamp(g_cfg.snapAreaPx + (id == ID_AREA_INC ? 5 : -5), 0, 100)));
     else if (id == ID_T_LASTZONE) SetSetting(L"remember_app_zones", g_cfg.rememberZones ? L"0" : L"1");
-    else if (IsHotkeyRow(id)) StartCapture(id);
     else if (id >= ID_SEG_EDGE && id < ID_SEG_EDGE + 3) {
         static const wchar_t* edge[] = { L"monitor", L"wrap", L"stop" };
         SetSetting(L"edge_horizontal", edge[id - ID_SEG_EDGE]);
@@ -529,16 +437,6 @@ void Click(int id) {
 void Resize() {
     UINT dpi = GetDpiForWindow(s_wnd);
     s_scale = dpi / 96.0;
-    // Shrink when the window is taller than its monitor, so the title bar stays reachable.
-    s_fit = 1;
-    MONITORINFO mi{ sizeof(mi) };
-    if (GetMonitorInfoW(MonitorFromWindow(s_wnd, MONITOR_DEFAULTTONEAREST), &mi)) {
-        int avail = mi.rcWork.bottom - mi.rcWork.top;
-        RECT r{ 0, 0, S(kW), S(kH) };
-        AdjustWindowRectExForDpi(&r, GetWindowLongW(s_wnd, GWL_STYLE), FALSE, 0, dpi);
-        int nc = (r.bottom - r.top) - S(kH);
-        if (S(kH) + nc > avail) s_fit = std::max(0.7, (double)(avail - nc) / S(kH));
-    }
     RECT r{ 0, 0, S(kW), S(kH) };
     AdjustWindowRectExForDpi(&r, GetWindowLongW(s_wnd, GWL_STYLE), FALSE, 0, dpi);
     SetWindowPos(s_wnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -586,24 +484,12 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_LBUTTONUP: {
         int id = HitTest(POINT{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) });
-        if (s_capture >= 0) {
-            if (IsHotkeyRow(id)) StartCapture(id);  // switch to another row
-            else EndCapture();                      // click elsewhere: cancel the capture
-            InvalidateRect(w, nullptr, FALSE);
-            return 0;
-        }
         if (id != ID_NONE) Click(id);
         return 0;
     }
     case WM_RBUTTONUP: {
         int id = HitTest(POINT{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) });
-        if (s_capture >= 0) {
-            EndCapture();
-            InvalidateRect(w, nullptr, FALSE);
-            return 0;
-        }
         if (id >= ID_CUSTOM && id < ID_TEMPLATE) LayoutMenu(id);
-        else if (IsHotkeyRow(id)) SetSetting(kHkKeys[id - ID_HK_SNAP], L"");  // right-click: turn the shortcut off
         return 0;
     }
     case WM_MOUSEWHEEL: {
@@ -611,21 +497,13 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     }
-    case WM_SYSKEYDOWN:  // Alt itself, and every key pressed while Alt is held
-        if (s_capture >= 0) {
-            CaptureKey((UINT)wp);
-            return 0;
-        }
-        break;
     case WM_KEYDOWN:
-        if (s_capture >= 0) CaptureKey((UINT)wp);
-        else if (wp == VK_ESCAPE) DestroyWindow(w);
+        if (wp == VK_ESCAPE) DestroyWindow(w);
         return 0;
     case WM_DPICHANGED: {
         s_scale = HIWORD(wp) / 96.0;
         auto* r = (RECT*)lp;
         SetWindowPos(w, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
-        Resize();  // refit for the new dpi and monitor
         UpdateIcons();
         return 0;
     }
@@ -636,7 +514,6 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_DESTROY:
-        if (s_capture >= 0) EndCapture();  // don't leave the hotkeys suspended
         s_wnd = nullptr;
         s_hover = ID_NONE;
         return 0;

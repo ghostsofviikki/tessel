@@ -15,10 +15,8 @@ Layouts are stored in `%LOCALAPPDATA%\Tes\layouts` (`custom-layouts.json`, `appl
 | Win+Left / Win+Right | Move half a zone sideways: zone → pair → next zone. At the edge, go to the monitor placed there in Windows display settings. |
 | Win+Up / Win+Down | Move half a zone vertically. At the top/bottom edge, go to the monitor placed above/below; with none there, Win+Up maximizes and Win+Down minimizes. |
 | Win+Alt+Arrow | Jump one whole zone, skipping the pair in between |
-| Win+Shift+O, or **Organize all windows** in the tray menu | Put every open window into the zones at once, spread across all monitors |
+| Win+O, or **Organize all windows** in the tray menu | Put every open window into the zones at once, spread across all monitors |
 | Win+Shift+Arrow, Win+Ctrl+Arrow | Left to Windows (Windows only moves left/right; Tes handles up/down too) |
-
-These keys are yours to change. **Settings → Shortcuts** lists the arrow-snapping modifiers, the jump modifiers and the editor/organize hotkeys: click a row and press the new combination, right-click a row to turn a shortcut off. The same four live in `tes.ini` as `snap_hotkey` (default `win`), `jump_hotkey` (default `alt`), `editor_hotkey` and `organize_hotkey`. With `snap_hotkey` empty, the arrows go back to Windows entirely; any combination not claimed by Tes (Win+Shift+Arrow by default) keeps going to Windows' own Snap.
 
 On a 2x2 layout (zones `0 2 / 1 3`), the window moves around this map:
 
@@ -106,7 +104,7 @@ Dialogs, maximized windows, tool windows and excluded apps are left alone, and e
 
 ## Organizing all windows at once
 
-Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all windows**. Every open window ends up in a zone of its own, and no two windows ever share one:
+Press **Win+O**, or right-click the tray icon and choose **Organize all windows**. Every open window ends up in a zone of its own, and no two windows ever share one:
 
 - **Spans two or more zones:** it keeps its size when the desktop has room for it. Only when a window that sits in a single zone needs the space does it shrink into the single zone it sits in most, which frees the zones it covered.
 - **Already in a single zone:** it stays there.
@@ -115,7 +113,7 @@ Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all wi
 - **Minimized:** it is restored (unminimized) and brought out, then placed like any other window.
 - **Left alone:** maximized, dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
 
-The hotkey is configurable: set `organize_hotkey` in `tes.ini`, or change it in **Settings → Shortcuts**. Empty turns it off; the tray menu item always works.
+The hotkey is configurable: set `organize_hotkey` in `tes.ini`. Empty turns it off; the tray menu item always works.
 
 ## Administrator windows
 
@@ -140,14 +138,13 @@ Left-click the tray icon, or right-click it and choose **Settings**. The tray me
 - **Show zones** lays a see-through view of every monitor's zones over the desktop, with zone numbers and sizes. Click or press any key to close it.
 - **Appearance:** zone color, and the highlight while snapping.
 - **Behavior:**
-  - Turn arrow snapping on or off (the keys come from **Shortcuts**).
+  - Turn Win+Arrow snapping on or off.
   - Start with Windows.
   - Run as administrator, for snapping elevated windows (see **Administrator windows**).
   - Move windows when the layout changes.
-  - The jump keys snap a whole zone at a time (Win+Alt+Arrow by default).
+  - Win+Alt+Arrow jumps.
   - What happens at the left/right edge (monitor, wrap, stop) and at the top/bottom edge (monitor, maximize/minimize, nothing).
   - The largest combination.
-- **Shortcuts:** the arrow-snapping modifiers, the jump modifiers, and the layout-editor and organize-all hotkeys. Click a row and press the new combination (Esc cancels); right-click a row to turn that shortcut off.
 - **Mouse:** drag + right-click zone snapping, snap a dragged window on release (off by default), drag between windows to resize, how a snapped window's edge drag behaves, and the zone snapping reach.
 
 The window follows the Windows light/dark theme. The tray icon is black on a light taskbar and white on a dark one.
@@ -174,7 +171,7 @@ Upgrading from the 1.0.0 release (built with Inno Setup) needs **one** elevated 
 2. Run `bin\tes.exe`. Click its tray icon to open Settings.
 3. To edit layouts, use the built-in editor (below). Tes also reloads automatically when the layout files change on disk.
 
-Settings are in `bin\tes.ini`, which is created on first run and reloaded when saved. They cover edge behavior, the largest combination size (`max_span`), the keyboard shortcuts (`snap_hotkey`, `jump_hotkey`, `editor_hotkey`, `organize_hotkey`), the overlay, and excluded apps.
+Settings are in `bin\tes.ini`, which is created on first run and reloaded when saved. They cover edge behavior, the largest combination size (`max_span`), the Win+Alt jump, the overlay, and excluded apps.
 
 `tes.exe --dump` writes `bin\tes-dump.txt` with each monitor's matched layout, zone rectangles, and combinations.
 
