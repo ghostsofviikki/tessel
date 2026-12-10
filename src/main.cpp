@@ -934,9 +934,11 @@ void OrganizeAll() {
         UINT dpiX = 96, dpiY = 96;
         if (FAILED(GetDpiForMonitor(g_mons[mon].h, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) { dpiX = dpiY = 96; }
         int step = MulDiv(60, (int)dpiX, 96);  // a title bar plus a visible strip of content, scaled to the monitor
+        // Biggest first: the largest window goes to the back of the stack and the smallest to the
+        // front, so no window is ever hidden behind a bigger one. Each still shows its title bar and
+        // a strip of content, and the front-most one is fully visible.
         std::stable_sort(leftover.begin(), leftover.end(), [&](size_t a, size_t b) {
-            if (wins[a].rect.top != wins[b].rect.top) return wins[a].rect.top < wins[b].rect.top;
-            return wins[a].rect.left < wins[b].rect.left;
+            return RectArea(wins[a].rect) > RectArea(wins[b].rect);
         });
         for (size_t n = 0; n < leftover.size(); ++n) {
             size_t i = leftover[n];
