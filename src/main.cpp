@@ -11,6 +11,7 @@
 #include "settings.h"
 #include "snap.h"
 #include "store.h"
+#include "version.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shellscalingapi.h>
@@ -33,7 +34,7 @@ static constexpr UINT WM_APP_HITTEST = WM_APP + 8;      // test entry: lParam = 
 static constexpr UINT WM_APP_AUTOSNAP_TEST = WM_APP + 9;  // test entry: a move ended without the right button, lParam = HWND
 static constexpr UINT WM_APP_ADMIN_HINT = WM_APP + 10; // an elevated window got Win+Arrow while Tes runs normally
 static constexpr UINT_PTR TIMER_RELOAD = 1, TIMER_OVERLAY = 2;
-enum { ID_SETTINGS = 100, ID_ORGANIZE, ID_ADMIN, ID_EXIT };
+enum { ID_SETTINGS = 100, ID_ORGANIZE, ID_ADMIN, ID_EXIT, ID_ABOUT };
 static constexpr int HOTKEY_EDITOR = 1, HOTKEY_ORGANIZE = 2;
 
 HINSTANCE g_inst;
@@ -1106,6 +1107,18 @@ static void ShowAdminHint() {
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
+static void ShowAbout() {
+    MessageBoxW(g_hwnd,
+        L"Tes " TES_VERSION L"\n\n"
+        L"Tes keeps your windows arranged by snapping them into customizable zones.\n\n"
+        L"- Organize all windows: right-click the tray icon (or use the hotkey) to arrange every window into the grid.\n"
+        L"- Win+Arrow snaps the focused window, stepping through zone combinations.\n"
+        L"- Drag a window to a screen edge to snap it into the nearest zone.\n"
+        L"- Settings lets you edit layouts, zones, and gaps.\n\n"
+        L"Tes lives in the system tray and keeps working in the background.",
+        L"About Tes", MB_OK | MB_ICONINFORMATION);
+}
+
 static void ShowMenu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | MF_DEFAULT, ID_SETTINGS, L"Settings");
@@ -1113,6 +1126,7 @@ static void ShowMenu() {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, ID_ADMIN, IsSelfElevated() ? L"Restart without administrator rights" : L"Run as administrator...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ID_ABOUT, L"About Tes");
     AppendMenuW(menu, MF_STRING, ID_EXIT, L"Exit");
     POINT p;
     GetCursorPos(&p);
@@ -1181,6 +1195,7 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_SETTINGS: ShowSettings(); break;
         case ID_ORGANIZE: OrganizeAll(); break;
         case ID_ADMIN: SetAdminMode(!IsSelfElevated()); break;
+        case ID_ABOUT: ShowAbout(); break;
         case ID_EXIT:
             CrashMarkIntentionalExit();
             CrashLog(L"exit: tray menu (intentional)");
