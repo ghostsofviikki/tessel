@@ -4,3 +4,5 @@ installer/dist/
 .wix/
 # stray file created by an old "> nul" redirect; reserved name, git cannot add it
 /nul
+# junk recreated by tools run from this folder (PowerShell profile data, IE cache)
+AppData/

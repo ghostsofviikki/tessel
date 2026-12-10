@@ -770,22 +770,67 @@ static void Reflow(const std::vector<SnappedWindow>& before, const std::vector<M
 static const wchar_t* kPropSeen = L"Tes.Seen";
 static constexpr UINT kNewWindowDelayMs = 250;  // let the app finish placing itself first
 
+struct OccData { HMONITOR mon; HWND exclude; std::vector<RECT>* rects; };
+static BOOL CALLBACK CollectOccProc(HWND w, LPARAM lp) {
+    auto* d = (OccData*)lp;
+    if (w == d->exclude) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId()) return TRUE;         // Tes's own windows
+    if (!IsWindowVisible(w) || IsIconic(w)) return TRUE;   // hidden or minimized: not occupying space
+    if (MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) != d->mon) return TRUE;
+    BOOL cloaked = FALSE;
+    DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+    if (cloaked) return TRUE;                              // UWP suspended
+    d->rects->push_back(VisualRect(w));
+    return TRUE;
+}
+// Rectangles of every other window on the monitor - what a newly opened window must not overlap.
+static void CollectOccupiedRects(const MonCtx& m, HWND exclude, std::vector<RECT>& out) {
+    OccData d{ m.h, exclude, &out };
+    EnumWindows(CollectOccProc, (LPARAM)&d);
+}
+
 static void HandleNewWindow(HWND w) {
     if (!g_cfg.enabled || !g_cfg.snapNew || !IsWindow(w) || GetPropW(w, kPropSeen)) return;
     BOOL cloaked = FALSE;
     DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-    if (!IsWindowVisible(w) || cloaked) return;  // shown for real later (uncloak) — check again then
+    if (!IsWindowVisible(w) || cloaked) return;  // shown for real later (uncloak) - check again then
     SetPropW(w, kPropSeen, (HANDLE)1);           // only ever adjust a window once
     // Dialogs are owned by their app window; maximized windows keep their choice.
     if (IsZoomed(w) || GetWindow(w, GW_OWNER) || !IsSnappable(w, g_cfg.excluded)) return;
 
-    MonCtx* m = nullptr;
+    MonCtx* m = CtxForWindow(w);
+    if (!m || CurrentCombo(w, *m) >= 0) return;  // no layout here, or already in a zone
+
+    // Where the other windows on this monitor are, so the new one lands in a free combination.
+    std::vector<RECT> occupied;
+    CollectOccupiedRects(*m, w, occupied);
+    auto isFree = [&](const RECT& cr) {
+        for (const RECT& o : occupied) if (RectsOverlap(cr, o)) return false;
+        return true;
+    };
+
+    RECT r = VisualRect(w);
     int target = -1;
-    if (g_cfg.rememberZones) LastZone(w, m, target);
+    // The app's remembered zone, when it is on this monitor and still empty.
+    if (g_cfg.rememberZones) {
+        MonCtx* rm = nullptr;
+        int rt = -1;
+        if (LastZone(w, rm, rt) && rm == m && rt >= 0 && rt < (int)m->grid.combos.size() && isFree(m->grid.combos[rt].actual))
+            target = rt;
+    }
+    // Otherwise the empty combination closest in size to the window, so it opens without overlapping.
     if (target < 0) {
-        m = CtxForWindow(w);
-        if (!m || CurrentCombo(w, *m) >= 0) return;  // no layout here, or already in a zone
-        RECT r = VisualRect(w);
+        double best = -1;
+        for (int k = 0; k < (int)m->grid.combos.size(); ++k) {
+            if (!isFree(m->grid.combos[k].actual)) continue;
+            double fit = SizeFit(m->grid.combos[k].actual, r);
+            if (fit > best) { best = fit; target = k; }
+        }
+    }
+    // No empty combination anywhere: fall back to the one under the window (previous behaviour).
+    if (target < 0) {
         double iou = 0;
         target = MatchCombo(m->grid, r, &iou);
         if (iou < 0.05) target = ZoneComboAt(m->grid, POINT{ (r.left + r.right) / 2, (r.top + r.bottom) / 2 });
