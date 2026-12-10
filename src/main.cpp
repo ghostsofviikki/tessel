@@ -5,6 +5,7 @@
 #include "dragsnap.h"
 #include "editor.h"
 #include "gapdrag.h"
+#include "hotkeys.h"
 #include "icon.h"
 #include "layout.h"
 #include "preview.h"
@@ -55,7 +56,7 @@ static HICON g_icon;
 static const char* kDefaultIni =
     "; Tes settings. Saved changes are picked up automatically.\r\n"
     "[tes]\r\n"
-    "; Win+Arrow snapping on (1) or off (0)\r\n"
+    "; Arrow snapping on (1) or off (0); the keys come from snap_hotkey\r\n"
     "enabled=1\r\n"
     "; What Win+Left/Right does at the edge of a monitor: monitor (hop to the next monitor), wrap, stop\r\n"
     "edge_horizontal=monitor\r\n"
@@ -67,7 +68,7 @@ static const char* kDefaultIni =
     "down_at_bottom=minimize\r\n"
     "; Largest combination, in cells per axis. 2 = singles, pairs and 2x2 blocks. 3 also allows full rows of 3.\r\n"
     "max_span=2\r\n"
-    "; Win+Alt+Arrow jumps a whole zone at a time instead of a half step\r\n"
+    "; Arrow snapping jumps a whole zone at a time instead of a half step (keys: snap_hotkey + jump_hotkey)\r\n"
     "alt_jump=1\r\n"
     "; When a layout changes (gap, sizes, rows/columns), move snapped windows into the new zones\r\n"
     "reflow_windows=1\r\n"
@@ -101,7 +102,11 @@ static const char* kDefaultIni =
     "; Opens the layout editor on the monitor under the mouse. Modifiers win/ctrl/alt/shift + a key (letter, digit, `, f1-f12).\r\n"
     "editor_hotkey=win+shift+z\r\n"
     "; One press puts every open window into the zones of its monitor\r\n"
-    "organize_hotkey=win+shift+o\r\n";
+    "organize_hotkey=win+shift+o\r\n"
+    "; Modifiers held for arrow snapping, e.g. win, ctrl+alt. Empty (or invalid) turns arrow snapping off.\r\n"
+    "snap_hotkey=win\r\n"
+    "; Extra modifiers for a whole-zone jump, on top of snap_hotkey, e.g. alt. Empty turns the jump off.\r\n"
+    "jump_hotkey=alt\r\n";
 
 static std::wstring IniStr(const wchar_t* key, const wchar_t* def) {
     wchar_t buf[2048];
@@ -152,6 +157,8 @@ static void LoadConfig() {
     if (c.layoutsDir.empty()) c.layoutsDir = TesLayoutsDir();
     c.editorHotkey = Lower(Trim(IniStr(L"editor_hotkey", L"win+shift+z")));
     c.organizeHotkey = Lower(Trim(IniStr(L"organize_hotkey", L"win+shift+o")));
+    c.snapHotkey = Lower(Trim(IniStr(L"snap_hotkey", L"win")));
+    c.jumpHotkey = Lower(Trim(IniStr(L"jump_hotkey", L"alt")));
     c.reflow = GetPrivateProfileIntW(L"tes", L"reflow_windows", 1, g_iniPath.c_str()) != 0;
     c.snapNew = GetPrivateProfileIntW(L"tes", L"snap_new_windows", 1, g_iniPath.c_str()) != 0;
     c.rememberZones = GetPrivateProfileIntW(L"tes", L"remember_app_zones", 1, g_iniPath.c_str()) != 0;
@@ -169,44 +176,40 @@ static void LoadConfig() {
     g_cfg = c;
 }
 
-// "win+shift+z" -> MOD_WIN | MOD_SHIFT, 'Z'
-static bool ParseHotkey(const std::wstring& s, UINT& mods, UINT& vk) {
-    mods = MOD_NOREPEAT;
-    vk = 0;
-    std::wstringstream ss(s);
-    std::wstring part;
-    while (std::getline(ss, part, L'+')) {
-        part = Trim(part);
-        if (part == L"win") mods |= MOD_WIN;
-        else if (part == L"ctrl") mods |= MOD_CONTROL;
-        else if (part == L"alt") mods |= MOD_ALT;
-        else if (part == L"shift") mods |= MOD_SHIFT;
-        else if (part.size() == 1 && iswalnum(part[0])) vk = towupper(part[0]);
-        else if (part == L"`") vk = VK_OEM_3;
-        else if (part.size() >= 2 && part[0] == L'f' && _wtoi(part.c_str() + 1) >= 1 && _wtoi(part.c_str() + 1) <= 12) vk = VK_F1 + _wtoi(part.c_str() + 1) - 1;
-        else return false;
-    }
-    return vk != 0;
-}
-
 static std::wstring g_hotkeyRegistered;
+static std::wstring g_organizeRegistered;
+static bool g_hotkeysSuspended;
 
 static void RegisterEditorHotkey() {
-    if (g_hotkeyRegistered == g_cfg.editorHotkey) return;
+    if (g_hotkeysSuspended || g_hotkeyRegistered == g_cfg.editorHotkey) return;
     UnregisterHotKey(g_hwnd, HOTKEY_EDITOR);
     g_hotkeyRegistered = g_cfg.editorHotkey;
     UINT mods, vk;
-    if (!g_cfg.editorHotkey.empty() && ParseHotkey(g_cfg.editorHotkey, mods, vk)) RegisterHotKey(g_hwnd, HOTKEY_EDITOR, mods, vk);
+    if (!g_cfg.editorHotkey.empty() && hotkeys::ParseHotkey(g_cfg.editorHotkey, mods, vk)) RegisterHotKey(g_hwnd, HOTKEY_EDITOR, mods, vk);
 }
 
-static std::wstring g_organizeRegistered;
-
 static void RegisterOrganizeHotkey() {
-    if (g_organizeRegistered == g_cfg.organizeHotkey) return;
+    if (g_hotkeysSuspended || g_organizeRegistered == g_cfg.organizeHotkey) return;
     UnregisterHotKey(g_hwnd, HOTKEY_ORGANIZE);
     g_organizeRegistered = g_cfg.organizeHotkey;
     UINT mods, vk;
-    if (!g_cfg.organizeHotkey.empty() && ParseHotkey(g_cfg.organizeHotkey, mods, vk)) RegisterHotKey(g_hwnd, HOTKEY_ORGANIZE, mods, vk);
+    if (!g_cfg.organizeHotkey.empty() && hotkeys::ParseHotkey(g_cfg.organizeHotkey, mods, vk)) RegisterHotKey(g_hwnd, HOTKEY_ORGANIZE, mods, vk);
+}
+
+void SuspendHotkeys() {
+    if (g_hotkeysSuspended) return;
+    g_hotkeysSuspended = true;
+    UnregisterHotKey(g_hwnd, HOTKEY_EDITOR);
+    UnregisterHotKey(g_hwnd, HOTKEY_ORGANIZE);
+    g_hotkeyRegistered.clear();
+    g_organizeRegistered.clear();
+}
+
+void ResumeHotkeys() {
+    if (!g_hotkeysSuspended) return;
+    g_hotkeysSuspended = false;
+    RegisterEditorHotkey();
+    RegisterOrganizeHotkey();
 }
 
 // ---------- tray ----------
@@ -1028,7 +1031,14 @@ static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LON
 }
 
 static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && g_cfg.enabled && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
+    if (code == HC_ACTION) {
+        auto* k = (KBDLLHOOKSTRUCT*)lp;
+        // While a shortcut is captured in Settings, swallow Win releases: the Start menu
+        // would open and take the keyboard away from the capture.
+        if (g_hotkeysSuspended && (wp == WM_KEYUP || wp == WM_SYSKEYUP) && (k->vkCode == VK_LWIN || k->vkCode == VK_RWIN))
+            return 1;
+    }
+    if (code == HC_ACTION && g_cfg.enabled && !g_hotkeysSuspended && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
         auto* k = (KBDLLHOOKSTRUCT*)lp;
         if (k->vkCode == VK_ESCAPE) {
             if (GapDragActive()) {
@@ -1037,7 +1047,6 @@ static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
             }
             DragSnapCancel();  // a drop after Escape doesn't snap; a stale Escape state before the drag doesn't matter
         }
-        auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
         int dir = -1;
         switch (k->vkCode) {
         case VK_LEFT: dir = (int)Dir::Left; break;
@@ -1045,16 +1054,25 @@ static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
         case VK_UP: dir = (int)Dir::Up; break;
         case VK_DOWN: dir = (int)Dir::Down; break;
         }
-        if (dir >= 0 && !(k->flags & LLKHF_INJECTED) && (down(VK_LWIN) || down(VK_RWIN)) && !down(VK_SHIFT) && !down(VK_CONTROL)) {
-            bool alt = down(VK_MENU);
-            if (!alt || g_cfg.altJump) {
-                HWND fg = GetForegroundWindow();
-                if (ShouldHandle(fg)) {
-                    PostMessageW(g_hwnd, WM_APP_SNAP, dir, alt);
-                    return 1;
+        if (dir >= 0 && !(k->flags & LLKHF_INJECTED)) {
+            // The arrows snap with exactly the configured modifiers held: snap_hotkey for a
+            // half step, snap_hotkey + jump_hotkey for a whole-zone jump. Anything else
+            // (Win+Shift+Arrow by default) goes to Windows' own Snap.
+            UINT snapMods = 0, jumpMods = 0;
+            bool hasSnap = hotkeys::ParseMods(g_cfg.snapHotkey, snapMods);
+            bool hasJump = hotkeys::ParseMods(g_cfg.jumpHotkey, jumpMods);
+            if (hasSnap) {
+                UINT held = hotkeys::HeldMods();
+                bool alt = hasJump && g_cfg.altJump && held == jumpMods;
+                if (alt || held == snapMods) {
+                    HWND fg = GetForegroundWindow();
+                    if (ShouldHandle(fg)) {
+                        PostMessageW(g_hwnd, WM_APP_SNAP, dir, alt);
+                        return 1;
+                    }
+                    // An elevated window can only be moved by an elevated Tes. Point that out once.
+                    if (!IsSelfElevated() && IsWindowElevated(fg) && CtxForWindow(fg)) PostMessageW(g_hwnd, WM_APP_ADMIN_HINT, 0, 0);
                 }
-                // An elevated window can only be moved by an elevated Tes. Point that out once.
-                if (!IsSelfElevated() && IsWindowElevated(fg) && CtxForWindow(fg)) PostMessageW(g_hwnd, WM_APP_ADMIN_HINT, 0, 0);
             }
         }
     }
@@ -1157,7 +1175,7 @@ static void ShowAbout() {
         L"Tes " TES_VERSION L"\n\n"
         L"Tes keeps your windows arranged by snapping them into customizable zones.\n\n"
         L"- Organize all windows: right-click the tray icon (or use the hotkey) to arrange every window into the grid.\n"
-        L"- Win+Arrow snaps the focused window, stepping through zone combinations.\n"
+        L"- Arrow keys snap the focused window into zones, stepping through combinations (Win+Arrow by default; change the shortcuts in Settings).\n"
         L"- Drag a window to a screen edge to snap it into the nearest zone.\n"
         L"- Settings lets you edit layouts, zones, and gaps.\n\n"
         L"Tes lives in the system tray and keeps working in the background.",
@@ -1232,6 +1250,7 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         else if (LOWORD(lp) == NIN_BALLOONUSERCLICK) SetAdminMode(true);
         return 0;
     case WM_HOTKEY:
+        if (g_hotkeysSuspended) return 0;  // the keys belong to a shortcut capture in Settings
         if (wp == HOTKEY_EDITOR && g_cfg.enabled) OpenEditorFor(MonitorUnderCursor(), false);
         else if (wp == HOTKEY_ORGANIZE) OrganizeAll();
         return 0;
