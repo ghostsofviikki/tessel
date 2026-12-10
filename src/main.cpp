@@ -804,7 +804,12 @@ static BOOL CALLBACK OrganizeProc(HWND w, LPARAM lp) {
     DWORD pid = 0;
     GetWindowThreadProcessId(w, &pid);
     if (pid == GetCurrentProcessId()) return TRUE;                    // Tes's own windows
-    if (!IsSnappable(w, g_cfg.excluded) || IsZoomed(w)) return TRUE;  // hidden, minimized, dialogs, maximized, excluded...
+    if (!IsSnappable(w, g_cfg.excluded, true, true) || IsZoomed(w)) return TRUE;  // hidden, dialogs, maximized, excluded... (minimized allowed)
+    if (IsIconic(w)) {                                                // a minimized window: unminimize it and bring it out
+        ShowWindow(w, SW_SHOWNOACTIVATE);                             // ...without stealing focus from the others
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);                   // some windows only restore when activated
+        if (IsIconic(w) || IsZoomed(w)) return TRUE;                  // it refused to restore, or it was maximized before
+    }
     HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
     size_t mi = SIZE_MAX;
     for (size_t i = 0; i < g_mons.size(); ++i)
@@ -928,7 +933,7 @@ void OrganizeAll() {
         const RECT& work = g_mons[mon].work;
         UINT dpiX = 96, dpiY = 96;
         if (FAILED(GetDpiForMonitor(g_mons[mon].h, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) { dpiX = dpiY = 96; }
-        int step = MulDiv(36, (int)dpiX, 96);  // a title bar plus a sliver of content, scaled to the monitor
+        int step = MulDiv(60, (int)dpiX, 96);  // a title bar plus a visible strip of content, scaled to the monitor
         std::stable_sort(leftover.begin(), leftover.end(), [&](size_t a, size_t b) {
             if (wins[a].rect.top != wins[b].rect.top) return wins[a].rect.top < wins[b].rect.top;
             return wins[a].rect.left < wins[b].rect.left;

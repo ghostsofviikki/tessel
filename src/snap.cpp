@@ -60,8 +60,8 @@ static bool BlockedByElevation(HWND w) {
     return !IsSelfElevated() && IsWindowElevated(w);
 }
 
-bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkProcess) {
-    if (!w || !IsWindowVisible(w) || IsIconic(w)) return false;
+bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkProcess, bool allowMinimized) {
+    if (!w || !IsWindowVisible(w) || (!allowMinimized && IsIconic(w))) return false;
     if (GetAncestor(w, GA_ROOT) != w) return false;
     LONG style = GetWindowLongW(w, GWL_STYLE), ex = GetWindowLongW(w, GWL_EXSTYLE);
     if ((style & WS_CHILD) || (ex & WS_EX_TOOLWINDOW)) return false;
@@ -77,7 +77,7 @@ bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkPr
         if (wcscmp(cls, s) == 0) return false;
 
     // Borderless fullscreen (games, video players, presentations).
-    if (!IsZoomed(w)) {
+    if (!IsZoomed(w) && !IsIconic(w)) {
         MONITORINFO mi{ sizeof(mi) };
         RECT r;
         GetWindowRect(w, &r);

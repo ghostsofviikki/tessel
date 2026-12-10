@@ -109,8 +109,9 @@ Press **Win+Shift+O**, or right-click the tray icon and choose **Organize all wi
 - **Spans two or more zones:** it shrinks into the single zone it sits in most, which frees the zones it covered for the windows that still need one.
 - **Already in a single zone:** it stays there.
 - **Not in a zone:** the window takes the free single zone that matches its size and position best. The largest windows are matched first.
-- **More windows than zones:** the extra ones move to another monitor that still has a free single zone, so nothing is left lying on top of another window. With several monitors the windows are spread across all of them. When every monitor is full, the leftovers are cascaded down-right from the corner of the monitor that holds the most of them, each brought to the front in turn, so every title bar and a sliver of its content stays visible.
-- **Left alone:** maximized, minimized, dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
+- **More windows than zones:** the extra ones move to another monitor that still has a free single zone, so nothing is left lying on top of another window. With several monitors the windows are spread across all of them. When every monitor is full, the leftovers are cascaded down-right from the corner of the monitor that holds the most of them, each brought to the front in turn, so every title bar and a strip of its content stays visible.
+- **Minimized:** it is restored (unminimized) and brought out, then placed like any other window.
+- **Left alone:** maximized, dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
 
 The hotkey is configurable: set `organize_hotkey` in `tes.ini`. Empty turns it off; the tray menu item always works.
 
