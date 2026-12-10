@@ -282,7 +282,7 @@ int main() {
         ComboGrid g = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);  // zones 0 1 / 2 3
         CHECK(g.combos.size() == 9);
         int q0 = ByZones(g, "0"), q1 = ByZones(g, "1"), q2 = ByZones(g, "2"), q3 = ByZones(g, "3");
-        RECT z0 = g.combos[q0].actual, z2 = g.combos[q2].actual, z3 = g.combos[q3].actual;
+        RECT z0 = g.combos[q0].actual, z1 = g.combos[q1].actual, z2 = g.combos[q2].actual, z3 = g.combos[q3].actual;
         RECT top = g.combos[ByZones(g, "0,1")].actual;
         int topIdx = ByZones(g, "0,1");
         // No two placed combinations may overlap (a block covers the zones inside it).
@@ -318,11 +318,10 @@ int main() {
         plan = AssignToGrid(g, { { z0, q0 }, { z3, q0 } });
         CHECK(plan[0] == q0 && plan[1] >= 0 && plan[1] != q0);
         noOverlap(plan);
-        // A wide window gives up the zones it spans only when a window that sits in a single zone
-        // needs the space: the window in zone 0 keeps its zone, the wide one shrinks into the zone
-        // it covers most.
-        plan = AssignToGrid(g, { { top, topIdx }, { z0, q0 } });
-        CHECK(plan[1] == q0 && plan[0] == q1);
+        // A wide window claims the zones it spans first: a window that sits in a single zone inside
+        // them yields — it moves to another free zone rather than the wide one shrinking.
+        plan = AssignToGrid(g, { { top, topIdx }, { z1, q1 } });
+        CHECK(plan[0] == topIdx && plan[1] >= 0 && plan[1] != q1 && g.combos[plan[1]].zones.size() == 1);
         noOverlap(plan);
         // Two windows claiming the top pair: one keeps it, the other shrinks into a free single zone.
         plan = AssignToGrid(g, { { top, topIdx }, { top, topIdx } });

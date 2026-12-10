@@ -266,21 +266,12 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return Area(windows[a].rect) > Area(windows[b].rect); });
 
-    // 1. Windows already in a single zone keep it when it is free. The compact windows claim their
-    //    zones first, so a window spanning several zones only gives them up when the space is really
-    //    needed by a window that sits in one.
+    // 1. Windows spanning two or more zones claim their combination — and their size — first, while its
+    //    rect is still free: the desktop has room for them. Claiming their space before the compact
+    //    windows means a window that sits in a single zone yields when it overlaps one of these, instead
+    //    of the wide one shrinking. A span whose rect a bigger span already took shrinks into the single
+    //    zone it sits in most.
     for (size_t i : order) {
-        int k = windows[i].keep;
-        if (k >= 0 && k < (int)g.combos.size() && g.combos[k].zones.size() == 1 && isFree(g.combos[k].actual)) {
-            out[i] = k;
-            placed.push_back(g.combos[k].actual);
-        }
-    }
-    // 2. Windows spanning two or more zones keep their combination — and their size — when its rect
-    //    is still free: there is enough room for them on the desktop. When it is not, they shrink
-    //    into the single zone they sit in most, which frees the zones for the windows that need one.
-    for (size_t i : order) {
-        if (out[i] >= 0) continue;
         int k = windows[i].keep;
         if (k >= 0 && k < (int)g.combos.size() && g.combos[k].zones.size() > 1) {
             if (isFree(g.combos[k].actual)) {
@@ -290,6 +281,15 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
                 int s = bestSingle(windows[i].rect);  // spans 2+ zones with no room: shrink into the one it covers most
                 if (s >= 0) { out[i] = s; placed.push_back(g.combos[s].actual); }
             }
+        }
+    }
+    // 2. Windows already in a single zone keep it when it is still free.
+    for (size_t i : order) {
+        if (out[i] >= 0) continue;
+        int k = windows[i].keep;
+        if (k >= 0 && k < (int)g.combos.size() && g.combos[k].zones.size() == 1 && isFree(g.combos[k].actual)) {
+            out[i] = k;
+            placed.push_back(g.combos[k].actual);
         }
     }
     // 3. The rest — floating windows, and the ones that could neither keep nor shrink — take the
