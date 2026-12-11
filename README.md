@@ -15,7 +15,7 @@ Layouts are stored in `%LOCALAPPDATA%\Tes\layouts` (`custom-layouts.json`, `appl
 | Win+Left / Win+Right | Move half a zone sideways: zone → pair → next zone. At the edge, go to the monitor placed there in Windows display settings. |
 | Win+Up / Win+Down | Move half a zone vertically. At the top/bottom edge, go to the monitor placed above/below; with none there, Win+Up maximizes and Win+Down minimizes. |
 | Win+Alt+Arrow | Jump one whole zone, skipping the pair in between |
-| Win+O, or **Organize all windows** in the tray menu | Put every open window into the zones at once, spread across all monitors |
+| Ctrl+Win+O, or **Organize all windows** in the tray menu | Put every open window into the zones at once, spread across all monitors |
 | Win+Shift+Arrow, Win+Ctrl+Arrow | Left to Windows (Windows only moves left/right; Tes handles up/down too) |
 
 On a 2x2 layout (zones `0 2 / 1 3`), the window moves around this map:
@@ -104,7 +104,7 @@ Dialogs, maximized windows, tool windows and excluded apps are left alone, and e
 
 ## Organizing all windows at once
 
-Press **Win+O**, or right-click the tray icon and choose **Organize all windows**. Every open window ends up in a zone, and no two windows ever share one:
+Press **Ctrl+Win+O**, or right-click the tray icon and choose **Organize all windows**. Every open window ends up in a zone, and no two windows ever share one:
 
 - **Spans two or more zones:** it keeps its size when the desktop has room for it. Only when a window that sits in a single zone needs the space does it shrink into the single zone it sits in most, which frees the zones it covered.
 - **Already in a single zone:** it stays there.
@@ -112,7 +112,7 @@ Press **Win+O**, or right-click the tray icon and choose **Organize all windows*
 - **Fewer windows than zones:** the windows grow into the zones that are still empty, so the layout fills the desktop instead of leaving holes. A monitor with a layout but no window at all takes the smallest window of the busiest one. When growing cannot reach every zone (the max span is too small for the shape that is left), the zones are split between the windows instead.
 - **Fits nowhere:** the wide windows yield to it. A window that ends up without a zone — every free combination is taken, or none of them fits its size — is placed by shrinking the windows that span several zones into the single zone they sit in most, which frees the zones they covered for it. Only as much yields as is needed: the shrinking stops as soon as every window without a zone has one.
 - **More windows than zones:** every window shrinks into a single zone, which frees the zones the wide ones covered, and those freed zones take the windows that did not fit before. Whatever is still left over after the wide windows have yielded — a monitor with more windows than zones, or a window wider than any single zone anywhere (a browser with a minimum window width, for instance) that no free combination can hold — is cascaded over the top-left zone of the main monitor: each one is that zone's size, stepped down-right by a title bar so that every title bar stays visible (the zone window's too), the active window in front. Nothing ever floats in the middle of the screen.
-- **Minimized:** every minimized window is restored (unminimized) first — even a UWP window, which DWM cloaks while minimized — and only then placed like any other window. With every window minimized, one press brings them all out and fills the zones just the same. Right after **Win+D** the press also works: the shell minimizes the windows in an animated wave, and the organizer waits for that wave to finish before restoring, so a quick Win+D → Win+O never races the minimize and leaves windows stuck down.
+- **Minimized:** every minimized window is restored (unminimized) first — even a UWP window, which DWM cloaks while minimized — and only then placed like any other window. With every window minimized, one press brings them all out and fills the zones just the same. Right after **Win+D** the press also works: the shell minimizes the windows in an animated wave, and the organizer waits for that wave to finish before restoring, so a quick Win+D → Ctrl+Win+O never races the minimize and leaves windows stuck down.
 - **Maximized:** it is restored into a zone, like a floating window.
 - **Left alone:** dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
 

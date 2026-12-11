@@ -105,7 +105,7 @@ static const char* kDefaultIni =
     "; Opens the layout editor on the monitor under the mouse. Modifiers win/ctrl/alt/shift + a key (letter, digit, `, f1-f12).\r\n"
     "editor_hotkey=win+shift+z\r\n"
     "; One press puts every open window into the zones of its monitor\r\n"
-    "organize_hotkey=win+o\r\n";
+    "organize_hotkey=ctrl+win+o\r\n";
 
 static std::wstring IniStr(const wchar_t* key, const wchar_t* def) {
     wchar_t buf[2048];
@@ -156,7 +156,7 @@ static void LoadConfig() {
     c.layoutsDir = Trim(IniStr(L"layouts_dir", L""));
     if (c.layoutsDir.empty()) c.layoutsDir = TesLayoutsDir();
     c.editorHotkey = Lower(Trim(IniStr(L"editor_hotkey", L"win+shift+z")));
-    c.organizeHotkey = Lower(Trim(IniStr(L"organize_hotkey", L"win+o")));
+    c.organizeHotkey = Lower(Trim(IniStr(L"organize_hotkey", L"ctrl+win+o")));
     c.reflow = GetPrivateProfileIntW(L"tes", L"reflow_windows", 1, g_iniPath.c_str()) != 0;
     c.snapNew = GetPrivateProfileIntW(L"tes", L"snap_new_windows", 1, g_iniPath.c_str()) != 0;
     c.rememberZones = GetPrivateProfileIntW(L"tes", L"remember_app_zones", 1, g_iniPath.c_str()) != 0;
