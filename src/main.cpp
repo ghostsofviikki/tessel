@@ -91,9 +91,9 @@ static const char* kDefaultIni =
     "; Dragging a snapped window's edge: snap (grows/shrinks by whole zones, past half a zone takes it),\r\n"
     "; line (moves the zone line, resizing the neighbours too), off (free resize). Shift swaps snap and line.\r\n"
     "edge_resize=snap\r\n"
-    "; Middle-click a window's title bar to close it (a window that draws its own title bar, like a\r\n"
-    "; browser with its tab strip, keeps its own middle-click behavior there)\r\n"
-    "middle_click_close=1\r\n"
+    "; Middle-click a window's title bar to close it: 0 off, 1 normal title bars only (a browser with\r\n"
+    "; its tab strip then keeps closing the tab you middle-click), 2 every window, browsers included\r\n"
+    "middle_click_close=2\r\n"
     "; Briefly highlight the target rectangle\r\n"
     "overlay=1\r\n"
     "overlay_ms=200\r\n"
@@ -169,7 +169,7 @@ static void LoadConfig() {
     c.snapOnRelease = GetPrivateProfileIntW(L"tes", L"snap_on_release", 0, g_iniPath.c_str()) != 0;
     c.snapArea = GetPrivateProfileIntW(L"tes", L"snap_area", 1, g_iniPath.c_str()) != 0;
     c.gapDrag = GetPrivateProfileIntW(L"tes", L"gap_drag", 1, g_iniPath.c_str()) != 0;
-    c.middleClickClose = GetPrivateProfileIntW(L"tes", L"middle_click_close", 1, g_iniPath.c_str()) != 0;
+    c.middleClickClose = std::clamp((int)GetPrivateProfileIntW(L"tes", L"middle_click_close", 2, g_iniPath.c_str()), 0, 2);
     std::wstring edge = Lower(Trim(IniStr(L"edge_resize", L"")));
     if (edge.empty())  // older setting: zone_resize=0 meant free resizing
         edge = GetPrivateProfileIntW(L"tes", L"zone_resize", 1, g_iniPath.c_str()) ? L"snap" : L"off";
@@ -632,20 +632,31 @@ int CurrentCombo(HWND w, const MonCtx& m) {
     return -1;
 }
 
-// Middle-click on a title bar closes the window (middle_click_close). The title bar is the strip
-// between the top of the visible frame and the client area: a window that draws its own - a browser
-// with its tab strip - has no such strip and keeps its own middle-click behavior up there (closing a
-// tab, not the window). Excluded, shell and elevation-mismatched windows are left alone, like
-// everywhere else in Tes. The press is consumed, so the app never sees it (no middle-click paste).
+// Middle-click on a title bar closes the window (middle_click_close). A normal title bar is the
+// strip between the top of the visible frame and the client area. A window that draws its own -
+// a browser with its tab strip - has client area up to the top; mode 2 then takes a strip-height
+// estimate (scaled by the monitor's DPI) so the whole strip closes the window (middle-clicking a
+// browser tab closes the window, not just the tab), while mode 1 leaves such windows to their
+// app. Excluded, shell and elevation-mismatched windows are left alone, like everywhere else in
+// Tes. The press is consumed, so the app never sees it (no middle-click paste).
 bool MiddleClickClose(POINT p) {
     HWND w = GetAncestor(WindowFromPoint(p), GA_ROOT);
     if (!w || !IsSnappable(w, g_cfg.excluded)) return false;
     if (!(GetWindowLongW(w, GWL_STYLE) & WS_CAPTION)) return false;  // no title bar at all
     RECT v = VisualRect(w);
     POINT o{ 0, 0 };
-    ClientToScreen(w, &o);  // where the client area starts, just below the title bar
-    if (o.y - v.top < 4) return false;  // custom title bar: the client area reaches the top
+    ClientToScreen(w, &o);  // where the client area starts
     RECT band{ v.left, v.top, v.right, o.y };
+    if (o.y - v.top < 4) {  // custom title bar: the client area reaches the top of the frame
+        if (g_cfg.middleClickClose < 2) return false;
+        UINT dpi = 96, dy = 96;
+        HMONITOR hm = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        if (hm && FAILED(GetDpiForMonitor(hm, MDT_EFFECTIVE_DPI, &dpi, &dy))) dpi = 96;
+        // A browser's tab strip is taller than a system caption (Edge measures ~40 px at 100%),
+        // so the strip gets a fixed estimate scaled by the monitor's DPI: it covers the whole
+        // strip of Edge, Firefox, Windows Terminal & co, with a few px into the toolbar at worst.
+        band.bottom = v.top + MulDiv(42, (int)dpi, 96);
+    }
     if (!PtInRect(&band, p)) return false;
     PostMessageW(w, WM_CLOSE, 0, 0);
     return true;

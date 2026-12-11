@@ -527,7 +527,7 @@ LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         auto* m = (MSLLHOOKSTRUCT*)lp;
         // Middle-click on a title bar closes the window; the app never sees the press.
-        if (wp == WM_MBUTTONDOWN && g_cfg.middleClickClose && MiddleClickClose(m->pt)) return 1;
+        if (wp == WM_MBUTTONDOWN && g_cfg.middleClickClose > 0 && MiddleClickClose(m->pt)) return 1;
         if (s_active) {
             if (wp == WM_MOUSEMOVE) {
                 s_last = m->pt;

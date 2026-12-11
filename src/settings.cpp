@@ -24,7 +24,7 @@ enum Id {
     ID_EDIT = 700, ID_NEW, ID_SHOW, ID_COLOR,
     ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC, ID_T_SNAPRELEASE, ID_T_ADMIN,
     ID_SEG_EDGE = 800,     // + option (groups of 10)
-    ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830, ID_SEG_EDGES = 840,
+    ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830, ID_SEG_EDGES = 840, ID_SEG_MIDDLE = 850,
     ID_LINK_INI = 900, ID_LINK_FOLDER,
     MENU_APPLY = 1, MENU_EDIT, MENU_DELETE,
 };
@@ -195,12 +195,13 @@ std::vector<Widget> Build() {
     seg(L"Win+Down at the bottom", ID_SEG_DOWN, { L"Monitor", L"Minimize", L"Nothing" },
         g_cfg.edgeV == L"monitor" ? 0 : g_cfg.downAtBottom == L"minimize" ? 1 : 2);
     seg(L"Largest combination", ID_SEG_SPAN, { L"2 × 2", L"3 wide" }, g_cfg.maxSpan >= 3 ? 1 : 0);
-    y += 10;
     section(L"Mouse");
     toggle(L"Drag + right-click snaps to zones", ID_T_DRAG, g_cfg.dragSnap);
     toggle(L"Snap a dragged window on release", ID_T_SNAPRELEASE, g_cfg.snapOnRelease);
     toggle(L"Drag between windows to resize", ID_T_GAP, g_cfg.gapDrag);
     seg(L"Dragging a window edge", ID_SEG_EDGES, { L"Snap", L"Lines", L"Off" }, g_cfg.edgeResize == 1 ? 0 : g_cfg.edgeResize == 2 ? 1 : 2);
+    // Middle-click on a title bar: Off, normal title bars only (browsers keep closing the tab), or every window.
+    seg(L"Middle-click title bar", ID_SEG_MIDDLE, { L"Off", L"Normal", L"All" }, g_cfg.middleClickClose);
     // Zone snapping: how far the two/four-zone area reaches into the zones, plus its on/off switch.
     label(L"Zone snapping", 384 - 172);
     add(R(x + 384 - 168, y + 4, 28, 28), ID_AREA_DEC, W_BUTTON, L"−", g_cfg.snapArea);
@@ -404,6 +405,8 @@ void Click(int id) {
     else if (id == ID_T_DRAG) SetSetting(L"drag_snap", g_cfg.dragSnap ? L"0" : L"1");
     else if (id == ID_T_SNAPRELEASE) SetSetting(L"snap_on_release", g_cfg.snapOnRelease ? L"0" : L"1");
     else if (id == ID_T_GAP) SetSetting(L"gap_drag", g_cfg.gapDrag ? L"0" : L"1");
+    else if (id >= ID_SEG_MIDDLE && id < ID_SEG_MIDDLE + 3)
+        SetSetting(L"middle_click_close", std::to_wstring(id - ID_SEG_MIDDLE));
     else if (id >= ID_SEG_EDGES && id < ID_SEG_EDGES + 3) {
         static const wchar_t* modes[] = { L"snap", L"line", L"off" };
         SetSetting(L"edge_resize", modes[id - ID_SEG_EDGES]);

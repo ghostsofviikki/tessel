@@ -31,7 +31,7 @@ struct Config {
     int snapAreaPx = 20;        // ...by this many pixels (at 100% scaling)
     bool gapDrag = true;        // drag the gap between snapped windows to resize them
     int edgeResize = 1;         // dragging a snapped window's edge: 0 free, 1 snap to whole zones, 2 move the zone line
-    bool middleClickClose = true; // middle-click a title bar closes the window
+    int middleClickClose = 2;    // middle-click title bar closes: 0 off, 1 normal bars, 2 also custom (browsers)
 };
 
 extern HINSTANCE g_inst;

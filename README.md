@@ -97,7 +97,7 @@ Hold **Shift** while dragging an edge to use the other of Snap and Lines for tha
 
 ## Closing with the middle mouse button
 
-Middle-click a window's title bar to close it. The title bar is the strip between the top of the window and its client area. A window that draws its own title bar — a browser with its tab strip — keeps its own middle-click behavior there: middle-clicking a tab still closes the tab, not the whole window. Excluded apps, the desktop, the taskbar and windows at another elevation level are left alone. Turn it off with `middle_click_close=0` in `tes.ini`.
+Middle-click a window's title bar to close it. A normal title bar is the strip between the top of the window and its client area. A browser draws its own title bar — the tab strip is client area — so the settings row **Middle-click title bar** decides what happens there: **Normal** only closes windows with a real title bar and a browser keeps closing just the tab you middle-click; **All** (the default) closes the window from anywhere on the strip, so close a single browser tab with Ctrl+W; **Off** disables the gesture. Excluded apps, the desktop, the taskbar and windows at another elevation level are always left alone. In `tes.ini` the same three values are `middle_click_close=0`, `1` or `2`.
 
 ## New windows
 
@@ -153,7 +153,7 @@ Left-click the tray icon, or right-click it and choose **Settings**. The tray me
   - Win+Alt+Arrow jumps.
   - What happens at the left/right edge (monitor, wrap, stop) and at the top/bottom edge (monitor, maximize/minimize, nothing).
   - The largest combination.
-- **Mouse:** drag + right-click zone snapping, snap a dragged window on release (off by default), drag between windows to resize, how a snapped window's edge drag behaves, and the zone snapping reach.
+- **Mouse:** drag + right-click zone snapping, snap a dragged window on release (off by default), drag between windows to resize, how a snapped window's edge drag behaves, middle-click on a title bar (off, normal title bars only, or all windows including browsers), and the zone snapping reach.
 
 The window follows the Windows light/dark theme. The tray icon is black on a light taskbar and white on a dark one.
 
