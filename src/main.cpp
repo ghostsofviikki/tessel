@@ -91,6 +91,9 @@ static const char* kDefaultIni =
     "; Dragging a snapped window's edge: snap (grows/shrinks by whole zones, past half a zone takes it),\r\n"
     "; line (moves the zone line, resizing the neighbours too), off (free resize). Shift swaps snap and line.\r\n"
     "edge_resize=snap\r\n"
+    "; Middle-click a window's title bar to close it (a window that draws its own title bar, like a\r\n"
+    "; browser with its tab strip, keeps its own middle-click behavior there)\r\n"
+    "middle_click_close=1\r\n"
     "; Briefly highlight the target rectangle\r\n"
     "overlay=1\r\n"
     "overlay_ms=200\r\n"
@@ -166,6 +169,7 @@ static void LoadConfig() {
     c.snapOnRelease = GetPrivateProfileIntW(L"tes", L"snap_on_release", 0, g_iniPath.c_str()) != 0;
     c.snapArea = GetPrivateProfileIntW(L"tes", L"snap_area", 1, g_iniPath.c_str()) != 0;
     c.gapDrag = GetPrivateProfileIntW(L"tes", L"gap_drag", 1, g_iniPath.c_str()) != 0;
+    c.middleClickClose = GetPrivateProfileIntW(L"tes", L"middle_click_close", 1, g_iniPath.c_str()) != 0;
     std::wstring edge = Lower(Trim(IniStr(L"edge_resize", L"")));
     if (edge.empty())  // older setting: zone_resize=0 meant free resizing
         edge = GetPrivateProfileIntW(L"tes", L"zone_resize", 1, g_iniPath.c_str()) ? L"snap" : L"off";
@@ -626,6 +630,25 @@ int CurrentCombo(HWND w, const MonCtx& m) {
     if (bestIoU >= 0.85) return best;
     if (hint >= 0 && hintIoU >= 0.5) return hint;
     return -1;
+}
+
+// Middle-click on a title bar closes the window (middle_click_close). The title bar is the strip
+// between the top of the visible frame and the client area: a window that draws its own - a browser
+// with its tab strip - has no such strip and keeps its own middle-click behavior up there (closing a
+// tab, not the window). Excluded, shell and elevation-mismatched windows are left alone, like
+// everywhere else in Tes. The press is consumed, so the app never sees it (no middle-click paste).
+bool MiddleClickClose(POINT p) {
+    HWND w = GetAncestor(WindowFromPoint(p), GA_ROOT);
+    if (!w || !IsSnappable(w, g_cfg.excluded)) return false;
+    if (!(GetWindowLongW(w, GWL_STYLE) & WS_CAPTION)) return false;  // no title bar at all
+    RECT v = VisualRect(w);
+    POINT o{ 0, 0 };
+    ClientToScreen(w, &o);  // where the client area starts, just below the title bar
+    if (o.y - v.top < 4) return false;  // custom title bar: the client area reaches the top
+    RECT band{ v.left, v.top, v.right, o.y };
+    if (!PtInRect(&band, p)) return false;
+    PostMessageW(w, WM_CLOSE, 0, 0);
+    return true;
 }
 
 // Index of the monitor next to `m` in direction d, from the real display arrangement.

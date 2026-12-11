@@ -17,6 +17,7 @@ Layouts are stored in `%LOCALAPPDATA%\Tes\layouts` (`custom-layouts.json`, `appl
 | Win+Alt+Arrow | Jump one whole zone, skipping the pair in between |
 | Ctrl+Win+O, or **Organize all windows** in the tray menu | Put every open window into the zones at once, spread across all monitors |
 | Win+Shift+Arrow, Win+Ctrl+Arrow | Left to Windows (Windows only moves left/right; Tes handles up/down too) |
+| Middle-click on a title bar | Close the window |
 
 On a 2x2 layout (zones `0 2 / 1 3`), the window moves around this map:
 
@@ -93,6 +94,10 @@ Dragging the edge of a snapped window works with whole zones. Settings → Mouse
 - **Off:** snapped windows resize freely, like any other window.
 
 Hold **Shift** while dragging an edge to use the other of Snap and Lines for that drag.
+
+## Closing with the middle mouse button
+
+Middle-click a window's title bar to close it. The title bar is the strip between the top of the window and its client area. A window that draws its own title bar — a browser with its tab strip — keeps its own middle-click behavior there: middle-clicking a tab still closes the tab, not the whole window. Excluded apps, the desktop, the taskbar and windows at another elevation level are left alone. Turn it off with `middle_click_close=0` in `tes.ini`.
 
 ## New windows
 

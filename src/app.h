@@ -31,6 +31,7 @@ struct Config {
     int snapAreaPx = 20;        // ...by this many pixels (at 100% scaling)
     bool gapDrag = true;        // drag the gap between snapped windows to resize them
     int edgeResize = 1;         // dragging a snapped window's edge: 0 free, 1 snap to whole zones, 2 move the zone line
+    bool middleClickClose = true; // middle-click a title bar closes the window
 };
 
 extern HINSTANCE g_inst;
@@ -56,5 +57,7 @@ const CustomLayout* AppliedCustom(const MonCtx& m);
 std::wstring Widen(const std::string& s);
 // The combination a window sits in on this monitor's layout, or -1.
 int CurrentCombo(HWND w, const MonCtx& m);
+// Middle-click on a title bar closes the window; true when the press was consumed.
+bool MiddleClickClose(POINT p);
 // Saves a changed grid for the monitor's current custom layout and reloads.
 void SaveLayoutGrid(size_t mon, const GridInfo& g);
