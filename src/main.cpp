@@ -869,17 +869,62 @@ static void HandleNewWindow(HWND w) {
 
 struct OrganizeWindow { HWND w; size_t mon; RECT rect; int keep; };
 
+static bool g_organizing;   // the restore wait pumps messages; a second press must not re-enter
+
+// Which minimized windows the organizer will bring out: the same filter as the placement pass,
+// with the cloak check set aside, because a minimized UWP window is always cloaked.
+static BOOL CALLBACK RestoreProc(HWND w, LPARAM lp) {
+    auto* out = (std::vector<HWND>*)lp;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId()) return TRUE;
+    if (!IsIconic(w)) return TRUE;
+    if (!IsSnappable(w, g_cfg.excluded, true, true, true)) return TRUE;
+    out->push_back(w);
+    return TRUE;
+}
+
+// Every minimized window comes out before the organizing starts. When all windows are minimized
+// this is the whole show: without it the minimized ones would be filtered out (a minimized UWP
+// window is cloaked, and cloaked windows do not pass IsSnappable) and the press would do nothing.
+// The wait gives DWM time to replace the minimized geometry with the window's real one, so the
+// zones are picked from real rects instead of the -32000 parked position.
+static void RestoreMinimized() {
+    std::vector<HWND> iconic;
+    EnumWindows(RestoreProc, (LPARAM)&iconic);
+    for (HWND w : iconic) {
+        ShowWindow(w, SW_SHOWNOACTIVATE);                             // ...without stealing focus from the others
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);                   // some windows only restore when activated
+    }
+    for (int pass = 0; pass < 10 && !iconic.empty(); ++pass) {        // up to ~300 ms for them to come out
+        bool allOut = true;
+        for (HWND w : iconic) {
+            if (!IsWindow(w)) continue;
+            if (IsIconic(w)) { allOut = false; ShowWindow(w, SW_RESTORE); }
+        }
+        if (allOut) break;
+        Sleep(30);
+        MSG msg;                                                      // keep the message loop alive while waiting
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
 static BOOL CALLBACK OrganizeProc(HWND w, LPARAM lp) {
     auto* out = (std::vector<OrganizeWindow>*)lp;
     DWORD pid = 0;
     GetWindowThreadProcessId(w, &pid);
     if (pid == GetCurrentProcessId()) return TRUE;                    // Tes's own windows
-    if (!IsSnappable(w, g_cfg.excluded, true, true)) return TRUE;     // hidden, dialogs, excluded... (minimized and maximized allowed)
     if (IsIconic(w)) {                                                // a minimized window: unminimize it and bring it out
         ShowWindow(w, SW_SHOWNOACTIVATE);                             // ...without stealing focus from the others
         if (IsIconic(w)) ShowWindow(w, SW_RESTORE);                   // some windows only restore when activated
-        if (IsIconic(w)) return TRUE;                                 // it refused to restore
     }
+    // The snappable check runs after the restore attempt: a window that is still cloaked or still
+    // iconic while minimized is skipped here, but the restore pass above has already dealt with them.
+    if (!IsSnappable(w, g_cfg.excluded, true, true)) return TRUE;     // hidden, dialogs, excluded... (minimized and maximized allowed)
+    if (IsIconic(w)) return TRUE;                                     // it refused to restore
     HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
     size_t mi = SIZE_MAX;
     for (size_t i = 0; i < g_mons.size(); ++i)
@@ -986,11 +1031,14 @@ static void CascadeLeftovers(const std::vector<size_t>& ids, const std::vector<O
 //   left over is cascaded on the main monitor, all of it one zone in size, stepped so that every
 //   title bar stays visible and with the active window in front.
 void OrganizeAll() {
+    if (g_organizing) return;   // the restore wait below can deliver another press
+    g_organizing = true;
     std::string vd = CurrentVirtualDesktop();
     if (vd != g_vd) {  // the virtual desktop changed since the last reload
         g_vd = vd;
         g_mons = BuildMonitors(g_db, vd, g_cfg.maxSpan);
     }
+    RestoreMinimized();
     std::vector<OrganizeWindow> wins;
     EnumWindows(OrganizeProc, (LPARAM)&wins);
     // How many windows fit in a zone of their own: every single zone of every monitor with a layout.
@@ -1178,6 +1226,7 @@ void OrganizeAll() {
             SetWindowPos(wins[i].w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
     }
+    g_organizing = false;
 }
 
 static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LONG child, DWORD, DWORD) {

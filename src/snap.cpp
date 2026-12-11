@@ -60,15 +60,16 @@ static bool BlockedByElevation(HWND w) {
     return !IsSelfElevated() && IsWindowElevated(w);
 }
 
-bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkProcess, bool allowMinimized) {
+bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkProcess, bool allowMinimized, bool allowCloaked) {
     if (!w || !IsWindowVisible(w) || (!allowMinimized && IsIconic(w))) return false;
     if (GetAncestor(w, GA_ROOT) != w) return false;
     LONG style = GetWindowLongW(w, GWL_STYLE), ex = GetWindowLongW(w, GWL_EXSTYLE);
     if ((style & WS_CHILD) || (ex & WS_EX_TOOLWINDOW)) return false;
     if (!(style & WS_THICKFRAME)) return false;  // not resizable
 
+    // A minimized UWP window is cloaked, so the organize restore pass asks for cloaked windows too.
     BOOL cloaked = FALSE;
-    if (SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
+    if (!allowCloaked && SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
 
     wchar_t cls[64];
     GetClassNameW(w, cls, 64);
