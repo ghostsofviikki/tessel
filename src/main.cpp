@@ -1209,63 +1209,15 @@ void OrganizeAll() {
         MarkSnapped(wins[i].w, m, c);
     }
 
-    // Windows that still have no zone. More windows than zones is the normal case, and they cascade
-    // on the main monitor. With fewer windows than zones every one of them fits, so the grid below
-    // only runs as a safety net, for a layout whose zones cannot hold them all.
+    // Windows that still have no zone: they cascade on the main monitor, stepped so that every title
+    // bar stays visible. That happens when a monitor has more windows than it has zones, or when a
+    // window is wider than any single zone anywhere - a browser with a minimum window width, for
+    // instance - and no free combination fits it. It must never float in the middle of the screen:
+    // a window the layout cannot hold is placed somewhere visible, exactly like any other leftover.
     std::vector<size_t> leftover;
     for (size_t i = 0; i < wins.size(); ++i)
         if (plan[i].combo < 0) leftover.push_back(i);
-    if (!leftover.empty() && tooMany) {
-        CascadeLeftovers(leftover, wins);
-    } else if (!leftover.empty() && !g_mons.empty()) {
-        std::vector<size_t> leftCount(g_mons.size(), 0), placedCount(g_mons.size(), 0);
-        for (size_t i : leftover) if (wins[i].mon != SIZE_MAX) leftCount[wins[i].mon]++;
-        for (size_t i = 0; i < wins.size(); ++i)
-            if (plan[i].combo >= 0) placedCount[plan[i].mon]++;
-        size_t mon = SIZE_MAX;
-        size_t most = 0;
-        for (size_t mi = 0; mi < g_mons.size(); ++mi) {
-            if (leftCount[mi] == 0) continue;
-            if (mon == SIZE_MAX || leftCount[mi] > most ||
-                (leftCount[mi] == most && placedCount[mi] < placedCount[mon])) { most = leftCount[mi]; mon = mi; }
-        }
-        if (mon == SIZE_MAX) {  // none of them reported a monitor: the first one with a layout
-            mon = 0;
-            for (size_t mi = 0; mi < g_mons.size(); ++mi) if (g_mons[mi].ok) { mon = mi; break; }
-        }
-        const RECT& work = g_mons[mon].work;
-        size_t n = leftover.size();
-        size_t cols = (size_t)std::ceil(std::sqrt((double)n));
-        size_t rows = (n + cols - 1) / cols;
-        // Biggest first: the largest window gets the first cell, the smallest the last one used.
-        std::stable_sort(leftover.begin(), leftover.end(), [&](size_t a, size_t b) {
-            return RectArea(wins[a].rect) > RectArea(wins[b].rect);
-        });
-        long long ww = std::max(1LL, (long long)(work.right - work.left));
-        long long wh = std::max(1LL, (long long)(work.bottom - work.top));
-        for (size_t k = 0; k < n; ++k) {
-            size_t i = leftover[k];
-            // The cell: the work area cut into cols x rows, neighbouring cells sharing their edges.
-            long long cl = work.left + (long long)(k % cols) * ww / (long long)cols;
-            long long ct = work.top + (long long)(k / cols) * wh / (long long)rows;
-            long long cr = work.left + (long long)(k % cols + 1) * ww / (long long)cols;
-            long long cb = work.top + (long long)(k / cols + 1) * wh / (long long)rows;
-            long long cw = std::max(1LL, cr - cl), ch = std::max(1LL, cb - ct);
-            RECT r = wins[i].rect;
-            long long rw = std::max(1LL, (long long)(r.right - r.left));
-            long long rh = std::max(1LL, (long long)(r.bottom - r.top));
-            // Keep the shape: scale down to fit the cell when it is bigger, never grow, centred in it.
-            if (rw > cw || rh > ch) {
-                double s = std::min((double)cw / (double)rw, (double)ch / (double)rh);
-                rw = std::max(1LL, (long long)(rw * s));
-                rh = std::max(1LL, (long long)(rh * s));
-            }
-            long long x = cl + (cw - rw) / 2;
-            long long y = ct + (ch - rh) / 2;
-            PlaceWindow(wins[i].w, RECT{ (LONG)x, (LONG)y, (LONG)(x + rw), (LONG)(y + rh) });
-            SetWindowPos(wins[i].w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-        }
-    }
+    if (!leftover.empty()) CascadeLeftovers(leftover, wins);
     // Safety net: a slow wave, or a window minimized mid-organize, can leave windows iconic after
     // the placement. They are already in their zone, so bringing them back out is all they need.
     int late = RestoreMinimized();
