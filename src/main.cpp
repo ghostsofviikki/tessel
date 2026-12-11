@@ -889,14 +889,14 @@ static BOOL CALLBACK RestoreProc(HWND w, LPARAM lp) {
 // window is cloaked, and cloaked windows do not pass IsSnappable) and the press would do nothing.
 // The wait gives DWM time to replace the minimized geometry with the window's real one, so the
 // zones are picked from real rects instead of the -32000 parked position.
-static void RestoreMinimized() {
+static int RestoreMinimized() {
     std::vector<HWND> iconic;
     EnumWindows(RestoreProc, (LPARAM)&iconic);
     for (HWND w : iconic) {
         ShowWindow(w, SW_SHOWNOACTIVATE);                             // ...without stealing focus from the others
         if (IsIconic(w)) ShowWindow(w, SW_RESTORE);                   // some windows only restore when activated
     }
-    for (int pass = 0; pass < 10 && !iconic.empty(); ++pass) {        // up to ~300 ms for them to come out
+    for (int pass = 0; pass < 30 && !iconic.empty(); ++pass) {       // up to ~900 ms for them to come out
         bool allOut = true;
         for (HWND w : iconic) {
             if (!IsWindow(w)) continue;
@@ -910,6 +910,10 @@ static void RestoreMinimized() {
             DispatchMessageW(&msg);
         }
     }
+    int out = 0;
+    for (HWND w : iconic)
+        if (IsWindow(w) && !IsIconic(w)) ++out;
+    return out;  // how many actually came out, for the log line
 }
 
 static BOOL CALLBACK OrganizeProc(HWND w, LPARAM lp) {
@@ -1038,7 +1042,7 @@ void OrganizeAll() {
         g_vd = vd;
         g_mons = BuildMonitors(g_db, vd, g_cfg.maxSpan);
     }
-    RestoreMinimized();
+    int restored = RestoreMinimized();
     std::vector<OrganizeWindow> wins;
     EnumWindows(OrganizeProc, (LPARAM)&wins);
     // How many windows fit in a zone of their own: every single zone of every monitor with a layout.
@@ -1226,6 +1230,7 @@ void OrganizeAll() {
             SetWindowPos(wins[i].w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
     }
+    CrashLog(L"organize: %d windows, %d restored, %d without a zone", (int)wins.size(), restored, (int)leftover.size());
     g_organizing = false;
 }
 
@@ -1307,6 +1312,58 @@ static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
         }
     }
     return CallNextHookEx(g_hook, code, wp, lp);
+}
+
+// ---------- organize hotkey on its own thread ----------
+
+// A WH_KEYBOARD_LL callback runs on the thread that installed it, and Windows drops the hook
+// when that thread does not service it in time (the low-level hook timeout). OrganizeAll runs
+// on the main thread and moves windows with cross-thread SetWindowPos calls that can block on
+// a busy app, so with the hook on the main thread a key event during that busy stretch could
+// get the hook removed and Win+O would silently stop working until Tes restarts. The hotkey
+// therefore lives on a thread that only pumps messages and posts the organize message, so it
+// never blocks. The main hook keeps an identical block as a fallback for the case where this
+// thread's hook could not be installed; whichever hook sees the key first swallows it.
+static HHOOK g_orgHook;
+static HANDLE g_orgHookThread;
+static DWORD g_orgHookThreadId;
+
+static LRESULT CALLBACK OrganizeHookProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && g_orgHookVk && !(((KBDLLHOOKSTRUCT*)lp)->flags & LLKHF_INJECTED)) {
+        auto* k = (KBDLLHOOKSTRUCT*)lp;
+        if (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) {
+            if (k->vkCode == g_orgHookVk) {
+                auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+                UINT held = (down(VK_LWIN) || down(VK_RWIN) ? MOD_WIN : 0) | (down(VK_CONTROL) ? MOD_CONTROL : 0) |
+                            (down(VK_MENU) ? MOD_ALT : 0) | (down(VK_SHIFT) ? MOD_SHIFT : 0);
+                if (held == g_orgHookMods) {
+                    if (!g_orgKeyHeld) {
+                        g_orgKeyHeld = true;
+                        PostMessageW(g_hwnd, WM_APP_ORGANIZE, 0, 0);
+                    }
+                    return 1;
+                }
+            }
+        } else if ((wp == WM_KEYUP || wp == WM_SYSKEYUP) && k->vkCode == g_orgHookVk) {
+            g_orgKeyHeld = false;
+        }
+    }
+    return CallNextHookEx(g_orgHook, code, wp, lp);
+}
+
+static DWORD WINAPI OrganizeHookThread(LPVOID inst) {
+    g_orgHook = SetWindowsHookExW(WH_KEYBOARD_LL, OrganizeHookProc, (HINSTANCE)inst, 0);
+    if (!g_orgHook) {
+        CrashLog(L"organize hotkey: the dedicated keyboard hook failed (%lu), the main hook covers it", GetLastError());
+        return 1;
+    }
+    for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    UnhookWindowsHookEx(g_orgHook);
+    g_orgHook = nullptr;
+    return 0;
 }
 
 // ---------- dump ----------
@@ -1618,6 +1675,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         MessageBoxW(nullptr, L"Could not install the keyboard hook.", L"Tes", MB_ICONERROR);
         return 1;
     }
+    g_orgHookThread = CreateThread(nullptr, 0, OrganizeHookThread, inst, 0, &g_orgHookThreadId);
     CloseHandle(CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr));
     const DWORD flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
     SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, WinEventProc, 0, 0, flags);
@@ -1639,6 +1697,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     }
     CrashLog(L"exit: message loop ended");
     UnhookWindowsHookEx(g_hook);
+    if (g_orgHookThread) {  // let the hotkey thread unhook itself before the process goes away
+        PostThreadMessageW(g_orgHookThreadId, WM_QUIT, 0, 0);
+        WaitForSingleObject(g_orgHookThread, 2000);
+        CloseHandle(g_orgHookThread);
+        g_orgHookThread = nullptr;
+    }
     GapDragShutdown();
     if (mutex) CloseHandle(mutex);
     return 0;
