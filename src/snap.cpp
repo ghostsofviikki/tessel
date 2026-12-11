@@ -97,7 +97,9 @@ bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool checkPr
 
 RECT VisualRect(HWND w) {
     RECT r{};
-    if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(w, &r);
+    // An empty rect means DWM has not caught up with the window yet (it does return one, successfully,
+    // right after a move); the frame offsets derived from it would be nonsense, so use the window rect.
+    if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r))) || IsRectEmpty(&r)) GetWindowRect(w, &r);
     return r;
 }
 

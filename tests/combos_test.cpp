@@ -341,6 +341,121 @@ int main() {
         noOverlap(plan);
     }
 
+    // More windows than zones: every window takes a single zone, so the zones hold as many windows as
+    // possible — even a window that spans several zones gives them up.
+    {
+        RECT work{ 0, 0, 2880, 1704 };
+        ComboGrid g = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);
+        int pair = ByZones(g, "0,1");
+        std::vector<WindowTarget> many;
+        for (int i = 0; i < 10; ++i) many.push_back({ RECT{ 10 + i, 10 + i, 200 + i, 200 + i }, pair });
+        auto plan = AssignToGrid(g, many, true);
+        int placed = 0;
+        for (int k : plan) placed += k >= 0 ? 1 : 0;
+        CHECK(plan.size() == 10 && placed == 4);
+        for (int k : plan) if (k >= 0) CHECK(g.combos[k].zones.size() == 1);
+    }
+
+    // Fewer windows than zones: the windows grow into the empty zones until the layout fills the
+    // desktop, and no two of them overlap.
+    {
+        RECT work{ 0, 0, 2880, 1704 };
+        auto covered = [](const ComboGrid& g, const std::vector<int>& plan) {
+            std::vector<bool> seen;
+            for (int k : plan) {
+                if (k < 0) continue;
+                for (int z : g.combos[k].zones) {
+                    if ((int)seen.size() <= z) seen.resize(z + 1, false);
+                    seen[z] = true;
+                }
+            }
+            int n = 0;
+            for (bool b : seen) n += b ? 1 : 0;
+            return n;
+        };
+        // 2 rows x 3 columns, zones numbered row by row: 0 1 2 / 3 4 5.
+        ComboGrid six = BuildCombos(GridZones(EvenGrid(2, 3), work, 15), 2);
+        std::vector<int> plan{ ByZones(six, "0"), ByZones(six, "5") };
+        std::vector<WindowTarget> two{ { six.combos[plan[0]].actual, plan[0] }, { six.combos[plan[1]].actual, plan[1] } };
+        FillEmptyZones(six, two, plan);
+        CHECK(covered(six, plan) == 6);
+        CHECK(!RectsOverlap(six.combos[plan[0]].actual, six.combos[plan[1]].actual));
+        // One window on four zones grows as far as the max span allows: the whole 2x2 block.
+        ComboGrid four = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);
+        std::vector<int> one{ ByZones(four, "0") };
+        FillEmptyZones(four, { { four.combos[one[0]].actual, one[0] } }, one);
+        CHECK(four.combos[one[0]].zones.size() == 4);
+        // Five windows on six zones: one of them takes the last zone, the rest keep theirs.
+        std::vector<int> five;
+        std::vector<WindowTarget> fiveWins;
+        for (int z = 0; z < 5; ++z) {
+            int k = ByZones(six, std::to_string(z));
+            five.push_back(k);
+            fiveWins.push_back({ six.combos[k].actual, k });
+        }
+        FillEmptyZones(six, fiveWins, five);
+        CHECK(covered(six, five) == 6);
+        for (size_t a = 0; a < five.size(); ++a)
+            for (size_t b = a + 1; b < five.size(); ++b)
+                CHECK(!RectsOverlap(six.combos[five[a]].actual, six.combos[five[b]].actual));
+        // A window that is not placed stays unplaced.
+        std::vector<int> gap{ -1, ByZones(six, "0") };
+        FillEmptyZones(six, { { RECT{ 0, 0, 10, 10 }, -1 }, { six.combos[gap[1]].actual, gap[1] } }, gap);
+        CHECK(gap[0] == -1 && gap[1] >= 0);
+        // Growing cannot always cover the last zones: two windows on a 2x3 layout, one in each of the
+        // left two columns, can never reach the right column — that would need a third column, past the
+        // max span. The zones are then split between them instead, and everything is covered.
+        std::vector<int> stuck{ ByZones(six, "0,1"), ByZones(six, "3,4") };
+        std::vector<WindowTarget> stuckWins{ { six.combos[stuck[0]].actual, stuck[0] }, { six.combos[stuck[1]].actual, stuck[1] } };
+        FillEmptyZones(six, stuckWins, stuck);
+        CHECK(covered(six, stuck) == 4);  // growth alone leaves the right column empty
+        CHECK(FillAllZones(six, stuckWins, stuck));
+        CHECK(covered(six, stuck) == 6);
+        CHECK(!RectsOverlap(six.combos[stuck[0]].actual, six.combos[stuck[1]].actual));
+        // One window cannot cover six zones with a max span of two: nothing changes.
+        std::vector<int> solo{ ByZones(six, "0") };
+        std::vector<WindowTarget> soloWins{ { six.combos[solo[0]].actual, solo[0] } };
+        CHECK(!FillAllZones(six, soloWins, solo));
+        CHECK(solo[0] == ByZones(six, "0"));
+        // A plan that already covers every zone is left exactly as it is.
+        std::vector<int> whole{ ByZones(six, "0,1"), ByZones(six, "2,5"), ByZones(six, "3,4") };
+        std::vector<WindowTarget> wholeWins{ { six.combos[whole[0]].actual, whole[0] },
+                                             { six.combos[whole[1]].actual, whole[1] },
+                                             { six.combos[whole[2]].actual, whole[2] } };
+        CHECK(FillAllZones(six, wholeWins, whole));
+        CHECK(whole[0] == ByZones(six, "0,1") && whole[1] == ByZones(six, "2,5") && whole[2] == ByZones(six, "3,4"));
+    }
+
+    // Cascade: every window the same size, stepped down-right so each title bar stays visible, and
+    // never past the edge of the work area.
+    {
+        RECT work{ 0, 0, 2880, 1704 };
+        RECT a = CascadeRect(work, 1400, 800, 1, 0, 40, 300, 200);
+        CHECK(a.left == 0 && a.top == 0 && a.right == 1400 && a.bottom == 800);
+        RECT b0 = CascadeRect(work, 1400, 800, 5, 0, 40, 300, 200);
+        RECT b1 = CascadeRect(work, 1400, 800, 5, 1, 40, 40, 40);
+        CHECK(b1.left - b0.left == 40 && b1.top - b0.top == 40);
+        RECT b4 = CascadeRect(work, 1400, 800, 5, 4, 40, 300, 200);
+        CHECK(b4.right <= work.right && b4.bottom <= work.bottom);
+        CHECK((b4.right - b4.left) == (b0.right - b0.left) && (b4.bottom - b4.top) == (b0.bottom - b0.top));
+        // Too little room for a full step: the step shrinks so the last window still fits.
+        RECT small{ 0, 0, 1000, 700 };
+        RECT c0 = CascadeRect(small, 600, 400, 8, 0, 40, 200, 120);
+        RECT c7 = CascadeRect(small, 600, 400, 8, 7, 40, 200, 120);
+        CHECK(c0.left == 0 && c0.top == 0);
+        CHECK(c7.right <= 1000 && c7.bottom <= 700 && c7.left > c0.left && c7.top > c0.top);
+        // Far too many windows: they shrink down to the floor, and every one still stays on the monitor.
+        RECT tight{ 0, 0, 800, 600 };
+        for (int i = 0; i < 30; ++i) {
+            RECT r = CascadeRect(tight, 400, 300, 30, i, 40, 100, 80);
+            CHECK(r.left >= 0 && r.top >= 0 && r.right <= 800 && r.bottom <= 600);
+            CHECK(r.right - r.left >= 100 && r.bottom - r.top >= 80);
+        }
+        // A window bigger than the work area is cut down to it.
+        RECT big = CascadeRect(tight, 2000, 1500, 1, 0, 40, 100, 80);
+        CHECK(big.left == 0 && big.top == 0 && big.right == 800 && big.bottom == 600);
+    }
+
     // Save / apply round trip on a temp copy of FancyZones-style files.
     {
         wchar_t tmp[MAX_PATH];

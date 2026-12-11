@@ -229,7 +229,7 @@ bool RectsOverlap(const RECT& a, const RECT& b) {
     return w > 0 && h > 0;
 }
 
-std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows) {
+std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows, bool singleOnly) {
     std::vector<int> out(windows.size(), -1);
     if (g.combos.empty()) return out;
     // The actual rects placed so far. Combinations overlap each other (a 2x2 block covers the zones
@@ -290,8 +290,9 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
     //    windows means a window that sits in a single zone yields when it overlaps one of these, instead
     //    of the wide one shrinking. When a neighbour already took this combination, the wide window moves
     //    to another free combination of the same span to keep its width, and shrinks into a single zone
-    //    only when no equivalent is left.
+    //    only when no equivalent is left. Skipped when every window has to take a single zone.
     for (size_t i : order) {
+        if (singleOnly) break;
         int k = windows[i].keep;
         if (k >= 0 && k < (int)g.combos.size() && g.combos[k].zones.size() > 1) {
             if (isFree(g.combos[k].actual)) {
@@ -334,6 +335,190 @@ std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget
         placed.push_back(g.combos[best].actual);
     }
     return out;
+}
+
+void FillEmptyZones(const ComboGrid& g, const std::vector<WindowTarget>& windows, std::vector<int>& plan) {
+    if (g.combos.empty() || plan.size() != windows.size()) return;
+    // Which window owns each zone id, -1 for a zone that is still free.
+    int maxId = -1;
+    for (const Combo& c : g.combos)
+        for (int z : c.zones) maxId = std::max(maxId, z);
+    if (maxId < 0) return;
+    std::vector<int> owner(maxId + 1, -1);
+    for (size_t i = 0; i < plan.size(); ++i) {
+        int k = plan[i];
+        if (k < 0 || k >= (int)g.combos.size()) continue;
+        for (int z : g.combos[k].zones) owner[z] = (int)i;
+    }
+    // Largest window first: it claims the space it needs before the small ones take what is left.
+    std::vector<size_t> order(windows.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return Area(windows[a].rect) > Area(windows[b].rect); });
+    // One zone per step at most, so the loop always ends: every growth takes at least one free zone.
+    bool grew = true;
+    while (grew) {
+        grew = false;
+        for (size_t i : order) {
+            int k = plan[i];
+            if (k < 0) continue;
+            // The neighbouring combination that adds the most zones, as long as every zone it adds is
+            // free; on a tie the tightest one, so a window never jumps over a zone it does not need.
+            int best = -1;
+            size_t bestAdded = 0;
+            long long bestArea = LLONG_MAX;
+            for (int c = 0; c < (int)g.combos.size(); ++c) {
+                const Combo& cand = g.combos[c];
+                if (cand.zones.size() <= g.combos[k].zones.size()) continue;
+                if (!std::includes(cand.zones.begin(), cand.zones.end(), g.combos[k].zones.begin(), g.combos[k].zones.end())) continue;
+                bool free = true;
+                for (int z : cand.zones)
+                    if (owner[z] != -1 && owner[z] != (int)i) { free = false; break; }
+                if (!free) continue;
+                size_t added = cand.zones.size() - g.combos[k].zones.size();
+                long long area = Area(cand.actual);
+                if (added > bestAdded || (added == bestAdded && area < bestArea)) { best = c; bestAdded = added; bestArea = area; }
+            }
+            if (best < 0) continue;
+            plan[i] = best;
+            for (int z : g.combos[best].zones) owner[z] = (int)i;
+            grew = true;
+        }
+    }
+}
+
+// Every zone covered by one of the windows, so the layout fills the desktop. Growing the windows
+// cannot always reach that: a window only grows up to the max span, and the zones left over may sit
+// where no single window can take them. Then the zones are split into one combination per window
+// instead, handed to the windows they match best so they stay as close to where they were as the
+// split allows. Returns false when the layout cannot be split into that many combinations; the plan
+// is then left as it was.
+bool FillAllZones(const ComboGrid& g, const std::vector<WindowTarget>& windows, std::vector<int>& plan) {
+    const int n = (int)windows.size();
+    if (g.combos.empty() || plan.size() != windows.size() || n <= 0) return false;
+    // Zone ids in a dense range, so "covered" is a simple array.
+    std::vector<int> zoneIds;
+    for (const Combo& c : g.combos)
+        for (int z : c.zones)
+            if (std::find(zoneIds.begin(), zoneIds.end(), z) == zoneIds.end()) zoneIds.push_back(z);
+    std::sort(zoneIds.begin(), zoneIds.end());
+    const int zoneCount = (int)zoneIds.size();
+    auto indexOf = [&](int z) { return (int)(std::lower_bound(zoneIds.begin(), zoneIds.end(), z) - zoneIds.begin()); };
+    // What the current plan already covers. When it is everything, there is nothing to do.
+    std::vector<char> covered(zoneCount, 0);
+    int coveredCount = 0;
+    for (int k : plan) {
+        if (k < 0 || k >= (int)g.combos.size()) continue;
+        for (int z : g.combos[k].zones) {
+            int i = indexOf(z);
+            if (!covered[i]) { covered[i] = 1; ++coveredCount; }
+        }
+    }
+    if (coveredCount == zoneCount) return true;
+    // The plan is rebuilt from nothing: every combination the search picks replaces the current one.
+    std::fill(covered.begin(), covered.end(), (char)0);
+    coveredCount = 0;
+    // How well each combination matches the best window: used to try the combinations the windows
+    // already sit in first, and to hand the chosen ones out afterwards.
+    std::vector<double> fit(g.combos.size(), 0.0);
+    int maxZones = 0;
+    for (int c = 0; c < (int)g.combos.size(); ++c) {
+        for (const WindowTarget& w : windows) fit[c] = std::max(fit[c], IoU(g.combos[c].actual, w.rect));
+        maxZones = std::max(maxZones, (int)g.combos[c].zones.size());
+    }
+    if ((long long)n * maxZones < zoneCount) return false;  // not enough windows to cover the zones
+    // For every zone, the combinations that contain it, the ones the windows sit in first.
+    std::vector<std::vector<int>> combosOfZone(zoneCount);
+    for (int c = 0; c < (int)g.combos.size(); ++c)
+        for (int z : g.combos[c].zones) combosOfZone[indexOf(z)].push_back(c);
+    for (auto& list : combosOfZone)
+        std::stable_sort(list.begin(), list.end(), [&](int a, int b) {
+            if (fit[a] != fit[b]) return fit[a] > fit[b];
+            return g.combos[a].zones.size() > g.combos[b].zones.size();
+        });
+    // Split the zones into exactly n combinations: take the first uncovered zone, try every
+    // combination that holds it, and recurse. Bounded, because a layout can be far too irregular for
+    // the split to exist and the search must not run away.
+    std::vector<int> chosen;
+    int nodes = 0;
+    auto search = [&](auto&& self) -> bool {
+        if (++nodes > 20000) return false;
+        if (coveredCount == zoneCount) return (int)chosen.size() == n;
+        int left = n - (int)chosen.size();
+        if (left <= 0) return false;
+        if (zoneCount - coveredCount > left * maxZones) return false;
+        int z = 0;
+        while (z < zoneCount && covered[z]) ++z;
+        if (z == zoneCount) return false;
+        for (int c : combosOfZone[z]) {
+            bool clash = false;
+            for (int zz : g.combos[c].zones)
+                if (covered[indexOf(zz)]) { clash = true; break; }
+            if (clash) continue;
+            for (int zz : g.combos[c].zones) covered[indexOf(zz)] = 1;
+            coveredCount += (int)g.combos[c].zones.size();
+            chosen.push_back(c);
+            if (self(self)) return true;
+            chosen.pop_back();
+            coveredCount -= (int)g.combos[c].zones.size();
+            for (int zz : g.combos[c].zones) covered[indexOf(zz)] = 0;
+        }
+        return false;
+    };
+    if (!search(search)) return false;
+    // Hand the combinations to the windows they match best, so a window keeps its place when the
+    // split allows it.
+    std::vector<int> out(n, -1);
+    for (size_t k = 0; k < chosen.size(); ++k) {
+        int best = -1;
+        double bestFit = -1;
+        for (int i = 0; i < n; ++i) {
+            if (out[i] >= 0) continue;
+            double v = IoU(g.combos[chosen[k]].actual, windows[i].rect);
+            if (v > bestFit) { bestFit = v; best = i; }
+        }
+        if (best < 0) break;
+        out[best] = chosen[k];
+    }
+    for (int i = 0; i < n; ++i)
+        if (out[i] < 0) return false;  // should not happen: the split has one combination per window
+    plan = std::move(out);
+    return true;
+}
+
+RECT CascadeRect(const RECT& work, int w, int h, int n, int i, int step, int minW, int minH) {
+    const int workW = std::max(1, (int)(work.right - work.left));
+    const int workH = std::max(1, (int)(work.bottom - work.top));
+    w = std::clamp(w, 1, workW);
+    h = std::clamp(h, 1, workH);
+    if (n < 1) n = 1;
+    i = std::clamp(i, 0, n - 1);
+    step = std::max(1, step);
+    minW = std::clamp(minW, 1, w);
+    minH = std::clamp(minH, 1, h);
+    // The step that keeps the last window inside the work area, and never longer than a title bar.
+    auto axisStep = [&](int size, int avail) {
+        if (n <= 1) return step;
+        return std::max(1, std::min(step, (avail - size) / (n - 1)));
+    };
+    int sx = axisStep(w, workW), sy = axisStep(h, workH);
+    if (n > 1 && (sx < step || sy < step)) {
+        // No room for the full step: shrink the window (keeping the zone's shape) so that every title
+        // bar still shows, down to minW x minH.
+        int maxW = std::max(minW, workW - (n - 1) * step);
+        int maxH = std::max(minH, workH - (n - 1) * step);
+        if (w > maxW || h > maxH) {
+            double s = std::min((double)maxW / (double)w, (double)maxH / (double)h);
+            w = std::clamp((int)(w * s), minW, maxW);
+            h = std::clamp((int)(h * s), minH, maxH);
+        }
+        sx = axisStep(w, workW);
+        sy = axisStep(h, workH);
+    }
+    int x = std::min((int)work.left + i * sx, (int)work.right - w);
+    int y = std::min((int)work.top + i * sy, (int)work.bottom - h);
+    x = std::max(x, (int)work.left);
+    y = std::max(y, (int)work.top);
+    return RECT{ x, y, x + w, y + h };
 }
 
 int MapCombo(const ComboGrid& from, int idx, const ComboGrid& to) {

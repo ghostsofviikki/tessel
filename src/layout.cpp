@@ -393,6 +393,7 @@ static BOOL CALLBACK EnumProc(HMONITOR h, HDC, LPRECT, LPARAM lp) {
     m.h = h;
     m.work = mi.rcWork;
     m.full = mi.rcMonitor;
+    m.primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
     m.device = mi.szDevice;
     MonitorIds(m.device, m.name, m.instance, m.instanceRaw);
     m.number = (int)list->size() + 1;

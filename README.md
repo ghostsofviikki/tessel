@@ -104,14 +104,16 @@ Dialogs, maximized windows, tool windows and excluded apps are left alone, and e
 
 ## Organizing all windows at once
 
-Press **Win+O**, or right-click the tray icon and choose **Organize all windows**. Every open window ends up in a zone of its own, and no two windows ever share one:
+Press **Win+O**, or right-click the tray icon and choose **Organize all windows**. Every open window ends up in a zone, and no two windows ever share one:
 
 - **Spans two or more zones:** it keeps its size when the desktop has room for it. Only when a window that sits in a single zone needs the space does it shrink into the single zone it sits in most, which frees the zones it covered.
 - **Already in a single zone:** it stays there.
 - **Not in a zone:** the window takes the free single zone that matches its size and position best. The largest windows are matched first.
-- **More windows than zones:** the extra ones move to another monitor that still has a free zone, at their own size when one fits them, so nothing is left lying on top of another window. With several monitors the windows are spread across all of them. When every monitor is full, showing every window comes first: the leftovers are shrunk into a grid on the monitor that holds the most of them (on a tie, the one with the fewest windows already in zones), so each one stays fully visible instead of being piled on top of the others. Each keeps its shape, scaled down to fit its cell and never grown.
+- **Fewer windows than zones:** the windows grow into the zones that are still empty, so the layout fills the desktop instead of leaving holes. A monitor with a layout but no window at all takes the smallest window of the busiest one. When growing cannot reach every zone (the max span is too small for the shape that is left), the zones are split between the windows instead.
+- **More windows than zones:** every window shrinks into a single zone, which frees the zones the wide ones covered, and those freed zones take the windows that did not fit before. Whatever is still left over is cascaded on the main monitor, all of it one zone in size and stepped down-right so that every title bar stays visible, with the active window in front.
 - **Minimized:** it is restored (unminimized) and brought out, then placed like any other window.
-- **Left alone:** maximized, dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
+- **Maximized:** it is restored into a zone, like a floating window.
+- **Left alone:** dialogs, excluded apps, and elevated windows (unless Tes runs elevated). Windows sitting on a monitor with no layout are moved to a monitor that has one.
 
 The hotkey is configurable: set `organize_hotkey` in `tes.ini`. Empty turns it off; the tray menu item always works.
 

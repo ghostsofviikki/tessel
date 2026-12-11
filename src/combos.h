@@ -54,8 +54,28 @@ bool RectsOverlap(const RECT& a, const RECT& b);
 // single zone. The rest are matched largest first into the free single zone that fits best. The
 // result has one combo index per window, -1 for a window that is left as it is (no combination is
 // free without overlapping one already taken).
+// singleOnly makes every window take a single zone and never a combination of several: used when
+// there are more windows than zones, so the zones hold as many windows as possible.
 struct WindowTarget { RECT rect; int keep = -1; };
-std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows);
+std::vector<int> AssignToGrid(const ComboGrid& g, const std::vector<WindowTarget>& windows, bool singleOnly = false);
+// Grows the placed windows into the zones that are still empty, so the layout fills the desktop
+// instead of leaving holes. Largest window first: each one takes the neighbouring combination that
+// adds the most zones while staying a valid combination (max span), then the next one does, until no
+// window can grow. Windows that cannot grow keep their combination. plan holds one combination
+// index per window, -1 for a window that is not placed.
+void FillEmptyZones(const ComboGrid& g, const std::vector<WindowTarget>& windows, std::vector<int>& plan);
+// Every zone covered by one of the windows, so the layout fills the desktop. Growing the windows
+// cannot always reach that: a window only grows up to the max span, and the zones left over may sit
+// where no single window can take them. Then the zones are split into one combination per window
+// instead, handed to the windows they match best so they stay as close to where they were as the
+// split allows. Returns false when the layout cannot be split into that many combinations (the max
+// span is too small, or the cells do not form rectangles); the plan is then left as it was.
+bool FillAllZones(const ComboGrid& g, const std::vector<WindowTarget>& windows, std::vector<int>& plan);
+// The rect of window i in a cascade of n windows of size w x h, stepped down-right by `step` from
+// the top-left corner of work. When the full step would run past the monitor the step shrinks; when
+// that is still too much, the windows shrink too (keeping their shape, down to minW x minH), so every
+// title bar stays visible and the last window stays inside the work area.
+RECT CascadeRect(const RECT& work, int w, int h, int n, int i, int step, int minW, int minH);
 // The combination in `to` that corresponds to combination idx of `from` after a layout change:
 // the same cells and zones when the grid shape is unchanged, otherwise the closest by relative position.
 int MapCombo(const ComboGrid& from, int idx, const ComboGrid& to);

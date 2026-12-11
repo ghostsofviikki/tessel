@@ -36,6 +36,7 @@ struct LayoutDB {
 struct MonCtx {
     HMONITOR h = nullptr;
     RECT work{}, full{};
+    bool primary = false;         // the main display, as set in Windows display settings
     std::wstring device;          // \\.\DISPLAY1
     std::string name, instance;   // SDC419D, 4&2AC30C55&0&UID8388688 (upper-cased for matching)
     std::string instanceRaw;      // as Windows reports it, for writing new entries

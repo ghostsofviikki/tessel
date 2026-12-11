@@ -874,18 +874,20 @@ static BOOL CALLBACK OrganizeProc(HWND w, LPARAM lp) {
     DWORD pid = 0;
     GetWindowThreadProcessId(w, &pid);
     if (pid == GetCurrentProcessId()) return TRUE;                    // Tes's own windows
-    if (!IsSnappable(w, g_cfg.excluded, true, true) || IsZoomed(w)) return TRUE;  // hidden, dialogs, maximized, excluded... (minimized allowed)
+    if (!IsSnappable(w, g_cfg.excluded, true, true)) return TRUE;     // hidden, dialogs, excluded... (minimized and maximized allowed)
     if (IsIconic(w)) {                                                // a minimized window: unminimize it and bring it out
         ShowWindow(w, SW_SHOWNOACTIVATE);                             // ...without stealing focus from the others
         if (IsIconic(w)) ShowWindow(w, SW_RESTORE);                   // some windows only restore when activated
-        if (IsIconic(w) || IsZoomed(w)) return TRUE;                  // it refused to restore, or it was maximized before
+        if (IsIconic(w)) return TRUE;                                 // it refused to restore
     }
     HMONITOR h = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
     size_t mi = SIZE_MAX;
     for (size_t i = 0; i < g_mons.size(); ++i)
         if (g_mons[i].h == h) { mi = i; break; }
+    // A maximized window covers its whole monitor, so it is not in a zone: it takes one like a
+    // floating window instead of claiming every zone at once.
     int keep = -1;
-    if (mi != SIZE_MAX && g_mons[mi].ok) keep = CurrentCombo(w, g_mons[mi]);
+    if (!IsZoomed(w) && mi != SIZE_MAX && g_mons[mi].ok) keep = CurrentCombo(w, g_mons[mi]);
     out->push_back(OrganizeWindow{ w, mi, VisualRect(w), keep });
     return TRUE;
 }
@@ -894,14 +896,84 @@ static long long RectArea(const RECT& r) {
     return (long long)std::max(0L, r.right - r.left) * std::max(0L, r.bottom - r.top);
 }
 
-// One press: every open window goes into the zones, and no two windows ever share one. A window
-// that spans two or more zones keeps its combination — and its size — when the desktop has room
-// for it; it shrinks into the one zone it sits in most only when the space it covers is needed by
-// a window that sits in a single zone. Windows keep their own monitor when it has a layout and room
-// for them; the rest — the ones that did not fit, or sit on a monitor without a layout — spread
-// over the other monitors, largest first, into the free zone that fits their size best. When there
-// are still more windows than zones, the leftovers are shrunk into a grid on one monitor so every
-// one of them stays fully visible instead of being piled on top of the others.
+// The monitor the leftover windows cascade on: the main display, or the first one with a layout.
+static size_t CascadeMonitor() {
+    for (size_t mi = 0; mi < g_mons.size(); ++mi)
+        if (g_mons[mi].primary) return mi;
+    for (size_t mi = 0; mi < g_mons.size(); ++mi)
+        if (g_mons[mi].ok) return mi;
+    return g_mons.empty() ? SIZE_MAX : 0;
+}
+
+// One zone's size on that monitor: its smallest single zone, or a third of the work area when the
+// monitor has no layout of its own.
+static SIZE CascadeZone(size_t mon) {
+    const MonCtx& m = g_mons[mon];
+    int w = 0, h = 0;
+    if (m.ok) {
+        for (const Combo& c : m.grid.combos) {
+            if (c.zones.size() != 1) continue;
+            int cw = (int)(c.actual.right - c.actual.left), ch = (int)(c.actual.bottom - c.actual.top);
+            if (cw <= 0 || ch <= 0) continue;
+            if (w == 0 || (long long)cw * ch < (long long)w * h) { w = cw; h = ch; }
+        }
+    }
+    if (w <= 0 || h <= 0) {
+        w = std::max(1, (int)(m.work.right - m.work.left) / 3);
+        h = std::max(1, (int)(m.work.bottom - m.work.top) / 2);
+    }
+    return SIZE{ w, h };
+}
+
+// Windows that found no zone: every one of them a single zone in size, stepped down-right from the
+// top-left corner of the main monitor so each title bar stays visible, with the active window in
+// front so it is easy to pick out.
+static void CascadeLeftovers(const std::vector<size_t>& ids, const std::vector<OrganizeWindow>& wins) {
+    size_t mon = CascadeMonitor();
+    if (ids.empty() || mon == SIZE_MAX) return;
+    const RECT work = g_mons[mon].work;
+    const SIZE zone = CascadeZone(mon);
+    UINT dpiX = 96, dpiY = 96;
+    if (FAILED(GetDpiForMonitor(g_mons[mon].h, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) dpiX = 96;
+    const int dpi = (int)dpiX;
+    // A title bar plus a small margin: the step that keeps every title bar visible.
+    const int step = (int)GetSystemMetricsForDpi(SM_CYCAPTION, (UINT)dpi) + MulDiv(4, dpi, 96);
+    const int minW = std::min((int)zone.cx, MulDiv(240, dpi, 96));
+    const int minH = std::min((int)zone.cy, MulDiv(160, dpi, 96));
+    // wins[] comes from EnumWindows, so it is in z-order, front first. Place the back of the stack
+    // first and raise each window as it goes and the stacking survives; the active window is placed
+    // last, so it ends up in front.
+    std::vector<size_t> order = ids;
+    std::stable_sort(order.begin(), order.end(), [](size_t a, size_t b) { return a > b; });
+    HWND fg = GetForegroundWindow();
+    for (size_t k = 0; k < order.size(); ++k) {
+        if (wins[order[k]].w != fg) continue;
+        size_t front = order[k];
+        order.erase(order.begin() + k);
+        order.push_back(front);
+        break;
+    }
+    const int n = (int)order.size();
+    for (int k = 0; k < n; ++k) {
+        HWND w = wins[order[k]].w;
+        PlaceWindow(w, CascadeRect(work, (int)zone.cx, (int)zone.cy, n, k, step, minW, minH));
+        SetWindowPos(w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
+// One press: every open window goes into the zones, and no two windows ever share one.
+//
+// - Fewer windows than zones: a window spanning several zones keeps them when there is room for it,
+//   a window in a single zone keeps it, and the rest take the free zone that fits them best. Then the
+//   windows grow into the zones that are still empty — and a monitor with a layout but no window at
+//   all gets the smallest window of the busiest one — so the layout fills the desktop, not just part
+//   of it. Windows keep their own monitor when it has a layout and room for them; the rest — the ones
+//   that did not fit, or sit on a monitor without a layout — spread over the other monitors, largest
+//   first, into the free zone that fits their size best.
+// - More windows than zones: every window shrinks into a single zone, which frees the zones the wide
+//   ones covered, and those freed zones take the windows that did not fit before. Whatever is still
+//   left over is cascaded on the main monitor, all of it one zone in size, stepped so that every
+//   title bar stays visible and with the active window in front.
 void OrganizeAll() {
     std::string vd = CurrentVirtualDesktop();
     if (vd != g_vd) {  // the virtual desktop changed since the last reload
@@ -910,6 +982,15 @@ void OrganizeAll() {
     }
     std::vector<OrganizeWindow> wins;
     EnumWindows(OrganizeProc, (LPARAM)&wins);
+    // How many windows fit in a zone of their own: every single zone of every monitor with a layout.
+    size_t zonesTotal = 0;
+    for (const MonCtx& m : g_mons)
+        if (m.ok)
+            for (const Combo& c : m.grid.combos)
+                if (c.zones.size() == 1) ++zonesTotal;
+    // More windows than zones: single zones for everyone, so as many windows as possible stay on the
+    // desktop and only the rest has to cascade.
+    const bool tooMany = wins.size() > zonesTotal;
     // The actual rect of every window placed so far, per monitor. Combinations overlap each other
     // (a 2x2 block covers the zones inside it), so a combination is only free when its rect does not
     // overlap one of these — tracking used combination indices alone would let two windows overlap.
@@ -930,7 +1011,7 @@ void OrganizeAll() {
             index.push_back(i);
         }
         if (targets.empty()) continue;
-        std::vector<int> p = AssignToGrid(g_mons[mi].grid, targets);
+        std::vector<int> p = AssignToGrid(g_mons[mi].grid, targets, tooMany);
         for (size_t j = 0; j < p.size(); ++j) {
             if (p[j] < 0) continue;
             plan[index[j]] = Placement{ mi, p[j] };
@@ -957,6 +1038,7 @@ void OrganizeAll() {
         for (size_t mi = 0; mi < g_mons.size(); ++mi) {
             if (!g_mons[mi].ok) continue;
             for (int k = 0; k < (int)g_mons[mi].grid.combos.size(); ++k) {
+                if (tooMany && g_mons[mi].grid.combos[k].zones.size() != 1) continue;  // more windows than zones: one zone each
                 const RECT& r = g_mons[mi].grid.combos[k].actual;
                 bool clash = false;
                 for (const RECT& p : placed[mi]) if (RectsOverlap(r, p)) { clash = true; break; }
@@ -975,8 +1057,52 @@ void OrganizeAll() {
         }
     }
 
+    // Fewer windows than zones: the layout should fill the desktop, not just part of it.
+    if (!tooMany) {
+        // A monitor with a layout but no window at all takes the smallest window of the busiest one,
+        // which then grows into its zones, instead of staying empty.
+        for (size_t guard = 0; guard < g_mons.size(); ++guard) {
+            size_t empty = SIZE_MAX, donor = SIZE_MAX, donorCount = 0;
+            for (size_t mi = 0; mi < g_mons.size(); ++mi) {
+                if (!g_mons[mi].ok) continue;
+                size_t count = 0;
+                for (size_t i = 0; i < wins.size(); ++i)
+                    if (plan[i].combo >= 0 && plan[i].mon == mi) ++count;
+                if (count == 0 && empty == SIZE_MAX) empty = mi;
+                if (count >= 2 && count > donorCount) { donorCount = count; donor = mi; }
+            }
+            if (empty == SIZE_MAX || donor == SIZE_MAX) break;
+            size_t pick = SIZE_MAX;
+            for (size_t i = 0; i < wins.size(); ++i) {
+                if (plan[i].combo < 0 || plan[i].mon != donor) continue;
+                if (pick == SIZE_MAX || RectArea(wins[i].rect) < RectArea(wins[pick].rect)) pick = i;
+            }
+            if (pick == SIZE_MAX) break;
+            std::vector<int> p = AssignToGrid(g_mons[empty].grid, { WindowTarget{ wins[pick].rect, -1 } }, false);
+            if (p.empty() || p[0] < 0) break;
+            plan[pick] = Placement{ empty, p[0] };
+        }
+        // Then the windows grow into the zones that are still empty, so no hole is left.
+        for (size_t mi = 0; mi < g_mons.size(); ++mi) {
+            if (!g_mons[mi].ok) continue;
+            std::vector<WindowTarget> targets;
+            std::vector<size_t> index;
+            for (size_t i = 0; i < wins.size(); ++i) {
+                if (plan[i].combo < 0 || plan[i].mon != mi) continue;
+                targets.push_back(WindowTarget{ wins[i].rect, plan[i].combo });
+                index.push_back(i);
+            }
+            if (targets.empty()) continue;
+            std::vector<int> p(targets.size());
+            for (size_t j = 0; j < p.size(); ++j) p[j] = targets[j].keep;
+            FillEmptyZones(g_mons[mi].grid, targets, p);
+            FillAllZones(g_mons[mi].grid, targets, p);
+            for (size_t j = 0; j < p.size(); ++j) plan[index[j]].combo = p[j];
+        }
+    }
+
     for (size_t i = 0; i < wins.size(); ++i) {
-        if (plan[i].combo < 0) continue;  // no zone for it: grid-tiled below
+        if (plan[i].combo < 0) continue;  // no zone for it: cascaded or grid-tiled below
         const MonCtx& m = g_mons[plan[i].mon];
         const Combo& c = m.grid.combos[plan[i].combo];
         if (plan[i].mon == wins[i].mon && plan[i].combo == wins[i].keep && EqualRect(&wins[i].rect, &c.actual)) continue;  // already there
@@ -984,16 +1110,15 @@ void OrganizeAll() {
         MarkSnapped(wins[i].w, m, c);
     }
 
-    // More windows than free zones: showing every window comes first, so the leftovers are shrunk
-    // into a grid instead of being piled on top of each other. They go on the monitor that holds
-    // the most of them — and, on a tie, the one with the fewest windows already in zones, so the
-    // grid covers as little of the organized desktop as it can. The work area is cut into
-    // ceil(sqrt(n)) columns of equal cells; each window keeps its shape, scaled down to fit its
-    // cell and centred in it, and is never grown. Biggest window first, into the first cells.
+    // Windows that still have no zone. More windows than zones is the normal case, and they cascade
+    // on the main monitor. With fewer windows than zones every one of them fits, so the grid below
+    // only runs as a safety net, for a layout whose zones cannot hold them all.
     std::vector<size_t> leftover;
     for (size_t i = 0; i < wins.size(); ++i)
         if (plan[i].combo < 0) leftover.push_back(i);
-    if (!leftover.empty() && !g_mons.empty()) {
+    if (!leftover.empty() && tooMany) {
+        CascadeLeftovers(leftover, wins);
+    } else if (!leftover.empty() && !g_mons.empty()) {
         std::vector<size_t> leftCount(g_mons.size(), 0), placedCount(g_mons.size(), 0);
         for (size_t i : leftover) if (wins[i].mon != SIZE_MAX) leftCount[wins[i].mon]++;
         for (size_t i = 0; i < wins.size(); ++i)
