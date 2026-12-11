@@ -168,6 +168,7 @@ void DragTo(int axis, int idx, int pos, bool snap) {
     auto& pct = axis == 0 ? s_req.grid.colPct : s_req.grid.rowPct;
     int len = axis == 0 ? s_w : s_h;
     auto c = Cum(pct);
+    if (c[idx + 1] - c[idx - 1] < 2 * kMinPct) return;  // neighbours too close: nowhere to move between
     int u = (int)((long long)pos * 10000 / len);
     if (snap) u = (u + 250) / 500 * 500;
     u = std::clamp(u, c[idx - 1] + kMinPct, c[idx + 1] - kMinPct);

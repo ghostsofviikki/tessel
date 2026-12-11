@@ -30,10 +30,10 @@ std::wstring ProcessPath(HWND w) {
     GetWindowThreadProcessId(w, &pid);
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!p) return {};
-    wchar_t path[MAX_PATH];
-    DWORD len = MAX_PATH;
+    std::wstring path(32768, L'\0');  // Store apps and deep folders can pass MAX_PATH
+    DWORD len = (DWORD)path.size();
     std::wstring out;
-    if (QueryFullProcessImageNameW(p, 0, path, &len)) out = path;
+    if (QueryFullProcessImageNameW(p, 0, path.data(), &len) && len < (DWORD)path.size()) { path.resize(len); out = path; }
     CloseHandle(p);
     return out;
 }

@@ -9,6 +9,7 @@ void DragSnapInit(HINSTANCE inst, std::function<void(HWND, const MonCtx&, int co
 void DragSnapStart(HWND w);  // EVENT_SYSTEM_MOVESIZESTART
 void DragSnapEnd(HWND w);    // EVENT_SYSTEM_MOVESIZEEND
 void DragSnapCancel();       // Escape pressed while dragging: drop without snapping
+void DragSnapReload();       // the layout changed under a drag: drop the stale zone target
 // Test entry: runs a drag of w with the zones on, pointing at p, without real mouse input.
 // keepOpen leaves the zones on screen (call again with keepOpen = false to drop).
 void DragSnapTest(HWND w, POINT p, bool keepOpen);

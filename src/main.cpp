@@ -43,6 +43,8 @@ HINSTANCE g_inst;
 static HWND g_hwnd, g_overlay;
 static HHOOK g_hook;
 Config g_cfg;
+static CRITICAL_SECTION g_dirCs;      // guards g_watchDir: Reload writes, the watch thread reads
+static std::wstring g_watchDir;       // the layouts dir the file watcher follows
 LayoutDB g_db;
 static std::string g_dbError;
 std::vector<MonCtx> g_mons;
@@ -139,7 +141,8 @@ static void LoadConfig() {
     c.maxSpan = std::max(1, (int)GetPrivateProfileIntW(L"tes", L"max_span", 2, g_iniPath.c_str()));
     c.altJump = GetPrivateProfileIntW(L"tes", L"alt_jump", 1, g_iniPath.c_str()) != 0;
     c.overlay = GetPrivateProfileIntW(L"tes", L"overlay", 1, g_iniPath.c_str()) != 0;
-    c.overlayMs = GetPrivateProfileIntW(L"tes", L"overlay_ms", 200, g_iniPath.c_str());
+    // A 0 ms timer never fires, which would leave the flash overlay on screen for good.
+    c.overlayMs = std::clamp((int)GetPrivateProfileIntW(L"tes", L"overlay_ms", 200, g_iniPath.c_str()), 50, 5000);
     c.overlayAlpha = std::min(255, std::max(10, (int)GetPrivateProfileIntW(L"tes", L"overlay_alpha", 90, g_iniPath.c_str())));
     std::wstring col = IniStr(L"overlay_color", L"#0078D7");
     if (col.size() == 7 && col[0] == L'#') {
@@ -242,8 +245,10 @@ static void UpdateTray(DWORD msg) {
 }
 
 static std::wstring ExePath() {
-    wchar_t p[MAX_PATH];
-    GetModuleFileNameW(nullptr, p, MAX_PATH);
+    std::wstring p(32768, L'\0');  // long enough for any path, howsoever deep the install folder is
+    DWORD n = GetModuleFileNameW(nullptr, p.data(), (DWORD)p.size());
+    if (n == 0 || n >= (DWORD)p.size()) return {};
+    p.resize(n);
     return p;
 }
 
@@ -330,7 +335,8 @@ static std::vector<SnappedWindow> CaptureSnapped();
 static void Reflow(const std::vector<SnappedWindow>& before, const std::vector<MonCtx>& oldMons);
 
 void Reload() {
-    GapDragReload();  // a display change can reorder or remove monitors: drop cached indices
+    GapDragReload();   // a display change can reorder or remove monitors: drop cached indices
+    DragSnapReload();  // same for a drag in progress: the zone target may no longer exist
     std::vector<MonCtx> oldMons = g_mons;
     std::vector<SnappedWindow> snapped = g_cfg.reflow ? CaptureSnapped() : std::vector<SnappedWindow>{};
     LoadConfig();
@@ -338,6 +344,11 @@ void Reload() {
     LoadLayoutDB(g_cfg.layoutsDir, g_db, g_dbError);
     g_vd = CurrentVirtualDesktop();
     g_mons = BuildMonitors(g_db, g_vd, g_cfg.maxSpan);
+    {
+        EnterCriticalSection(&g_dirCs);
+        g_watchDir = g_cfg.layoutsDir;  // the file watcher follows the setting, not the start-up value
+        LeaveCriticalSection(&g_dirCs);
+    }
     if (!snapped.empty()) Reflow(snapped, oldMons);
     if (g_hwnd) {
         UpdateTray(NIM_MODIFY);
@@ -1100,7 +1111,9 @@ static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
             if (!alt || g_cfg.altJump) {
                 HWND fg = GetForegroundWindow();
                 if (ShouldHandle(fg)) {
-                    PostMessageW(g_hwnd, WM_APP_SNAP, dir, alt);
+                    // Carry the window the key landed on: focus can move before the message runs,
+                    // and snapping whatever is foreground then would move the wrong window.
+                    PostMessageW(g_hwnd, WM_APP_SNAP, (WPARAM)(dir | (alt ? 1 << 8 : 0)), (LPARAM)fg);
                     return 1;
                 }
                 // An elevated window can only be moved by an elevated Tes. Point that out once.
@@ -1167,19 +1180,29 @@ static std::wstring WriteDump() {
 // ---------- window ----------
 
 static DWORD WINAPI WatchThread(LPVOID) {
-    HANDLE h[2];
-    DWORD count = 0;
     const DWORD filter = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
-    for (const std::wstring& dir : { g_cfg.layoutsDir, g_exeDir }) {
-        HANDLE x = FindFirstChangeNotificationW(dir.c_str(), FALSE, filter);
-        if (x != INVALID_HANDLE_VALUE) h[count++] = x;
-    }
-    if (!count) return 0;
+    std::wstring watched;
+    HANDLE hLay = INVALID_HANDLE_VALUE;
+    HANDLE hExe = FindFirstChangeNotificationW(g_exeDir.c_str(), FALSE, filter);
     for (;;) {
-        DWORD r = WaitForMultipleObjects(count, h, FALSE, INFINITE);
-        if (r >= WAIT_OBJECT_0 + count) return 0;
+        std::wstring dir;
+        EnterCriticalSection(&g_dirCs);
+        dir = g_watchDir;
+        LeaveCriticalSection(&g_dirCs);
+        if (dir != watched) {  // the user can point layouts_dir somewhere else at any time
+            watched = dir;
+            if (hLay != INVALID_HANDLE_VALUE) FindCloseChangeNotification(hLay);
+            hLay = dir.empty() ? INVALID_HANDLE_VALUE : FindFirstChangeNotificationW(dir.c_str(), FALSE, filter);
+        }
+        std::vector<HANDLE> hs;
+        if (hLay != INVALID_HANDLE_VALUE) hs.push_back(hLay);
+        if (hExe != INVALID_HANDLE_VALUE) hs.push_back(hExe);
+        if (hs.empty()) { Sleep(500); continue; }
+        DWORD r = WaitForMultipleObjects((DWORD)hs.size(), hs.data(), FALSE, 5000);
+        if (r == WAIT_TIMEOUT) continue;  // wake up now and then, also to pick up a changed layouts_dir
+        if (r >= WAIT_OBJECT_0 + hs.size()) return 0;
         PostMessageW(g_hwnd, WM_APP_FSCHANGE, 0, 0);
-        FindNextChangeNotification(h[r - WAIT_OBJECT_0]);
+        FindNextChangeNotification(hs[r - WAIT_OBJECT_0]);
     }
 }
 
@@ -1234,7 +1257,7 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_APP_SNAP:
         SendDummyKey();
-        HandleSnap(GetForegroundWindow(), (Dir)wp, lp != 0);
+        HandleSnap((HWND)lp, (Dir)(wp & 0xFF), (wp >> 8) != 0);
         return 0;
     case WM_APP_SNAP_WINDOW:
         HandleSnap((HWND)lp, (Dir)(wp & 0xFF), (wp >> 8) != 0);
@@ -1333,6 +1356,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     }
 
     CrashInit();
+    InitializeCriticalSection(&g_dirCs);
     bool autostart = RunEntryExists() || GetPrivateProfileIntW(L"tes", L"run_as_admin", 0, g_iniPath.c_str()) != 0;
     CrashLog(L"start: pid=%lu exe=%s autostart=%s elevated=%s", (unsigned long)GetCurrentProcessId(), exe.c_str(),
              autostart ? L"on" : L"off", IsSelfElevated() ? L"yes" : L"no");
@@ -1416,6 +1440,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, nullptr, WinEventProc, 0, 0, flags);
     GapDragInit(inst);
     DragSnapInit(inst, [](HWND w, const MonCtx& m, int combo) {
+        if (combo < 0 || combo >= (int)m.grid.combos.size()) return;  // a stale target must never index past the end
         const Combo& c = m.grid.combos[combo];
         PlaceWindow(w, c.actual);
         MarkSnapped(w, m, c);

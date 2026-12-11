@@ -54,6 +54,8 @@ public:
 private:
     const char* p_;
     const char* end_;
+    int depth_ = 0;
+    static constexpr int kMaxDepth = 64;  // a corrupted file must not overflow the stack
 
     void ws() { while (p_ < end_ && (*p_ == ' ' || *p_ == '\t' || *p_ == '\n' || *p_ == '\r')) ++p_; }
 
@@ -123,6 +125,12 @@ private:
     }
 
     bool value(JVal& v) {
+        if (depth_ >= kMaxDepth) return false;
+        ++depth_;
+        struct Guard {
+            int& d;
+            ~Guard() { --d; }
+        } guard{ depth_ };
         ws();
         if (p_ >= end_) return false;
         char c = *p_;

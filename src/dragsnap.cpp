@@ -214,6 +214,17 @@ void DragSnapCancel() {
     if (s_drag) s_cancelled = true;
 }
 
+void DragSnapReload() {
+    // A layout reload can reorder or empty the monitors under a running drag. Drop the stale
+    // target so the drop cannot snap into a zone that is no longer there; the next right-click
+    // shows the zones again, resolved against the new layout.
+    if (!s_drag) return;
+    s_zones = false;
+    s_mon = SIZE_MAX;
+    s_combo = -1;
+    Hide();
+}
+
 void DragSnapTest(HWND w, POINT p, bool keepOpen) {
     if (w != s_drag) DragSnapStart(w);
     if (w != s_drag) return;

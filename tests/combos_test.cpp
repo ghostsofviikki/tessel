@@ -395,6 +395,136 @@ int main() {
         CHECK(LoadLayoutDB(dir, db, err) && db.applied.size() == 2 && db.applied[1].uuid == uuid && db.applied[1].zoneCount == 6);
     }
 
+    // ---- stress: malformed layout files must be rejected, never trusted ----
+    {
+        wchar_t tmp[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmp);
+        std::wstring dir = std::wstring(tmp) + L"tes-stress-" + std::to_wstring(GetCurrentProcessId());
+        CreateDirectoryW(dir.c_str(), nullptr);
+        auto write = [&](const wchar_t* name, const std::string& text) {
+            HANDLE f = CreateFileW((dir + L"\\" + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (f == INVALID_HANDLE_VALUE) { CHECK(!"create temp file"); return; }
+            DWORD n;
+            WriteFile(f, text.data(), (DWORD)text.size(), &n, nullptr);
+            CloseHandle(f);
+        };
+        auto load = [&](LayoutDB& db, std::string& err) {
+            err.clear();
+            return LoadLayoutDB(dir, db, err);
+        };
+        std::string err;
+        LayoutDB db;
+        // A valid grid file loads.
+        write(L"custom-layouts.json", R"({"custom-layouts":[{"uuid":"{AAA}","name":"ok","type":"grid","info":{"rows":2,"columns":2,"rows-percentage":[5000,5000],"columns-percentage":[5000,5000],"cell-child-map":[[0,1],[2,3]]}}]})");
+        write(L"applied-layouts.json", R"({"applied-layouts":[]})");
+        CHECK(load(db, err) && db.custom.size() == 1);
+        // Negative percentage: rejected.
+        write(L"custom-layouts.json", R"({"custom-layouts":[{"uuid":"{AAA}","name":"neg","type":"grid","info":{"rows":2,"columns":2,"rows-percentage":[-5000,15000],"columns-percentage":[5000,5000],"cell-child-map":[[0,1],[2,3]]}}]})");
+        CHECK(load(db, err) && db.custom.empty());
+        // Percentages that do not sum to 10000: rejected.
+        write(L"custom-layouts.json", R"({"custom-layouts":[{"uuid":"{AAA}","name":"sum","type":"grid","info":{"rows":2,"columns":2,"rows-percentage":[4000,4000],"columns-percentage":[5000,5000],"cell-child-map":[[0,1],[2,3]]}}]})");
+        CHECK(load(db, err) && db.custom.empty());
+        // Zero percentage: rejected.
+        write(L"custom-layouts.json", R"({"custom-layouts":[{"uuid":"{AAA}","name":"zero","type":"grid","info":{"rows":2,"columns":2,"rows-percentage":[0,10000],"columns-percentage":[5000,5000],"cell-child-map":[[0,1],[2,3]]}}]})");
+        CHECK(load(db, err) && db.custom.empty());
+        // Zone id out of range: rejected.
+        write(L"custom-layouts.json", R"({"custom-layouts":[{"uuid":"{AAA}","name":"id","type":"grid","info":{"rows":2,"columns":2,"rows-percentage":[5000,5000],"columns-percentage":[5000,5000],"cell-child-map":[[0,9],[2,3]]}}]})");
+        CHECK(load(db, err) && db.custom.empty());
+        // Zone id that is not one rectangular block: rejected.
+        write(L"custom-layouts.json", R"({"custom-layouts":[{"uuid":"{AAA}","name":"diag","type":"grid","info":{"rows":2,"columns":2,"rows-percentage":[5000,5000],"columns-percentage":[5000,5000],"cell-child-map":[[0,1],[1,0]]}}]})");
+        CHECK(load(db, err) && db.custom.empty());
+        // Canvas layout with a zero-size zone: rejected.
+        write(L"custom-layouts.json", R"({"custom-layouts":[{"uuid":"{BBB}","name":"canvas","type":"canvas","info":{"ref-width":100,"ref-height":100,"zones":[{"X":0,"Y":0,"width":0,"height":50}]}}]})");
+        CHECK(load(db, err) && db.custom.empty());
+        // Truncated / garbage JSON: rejected without crashing.
+        write(L"custom-layouts.json", R"({"custom-layouts":[{"uuid":"{AAA}","name":"ok","type":"grid","info":)");
+        CHECK(load(db, err) && db.custom.empty());
+        // Deeply nested JSON must not blow the stack.
+        write(L"custom-layouts.json", std::string(50000, '[') + std::string(50000, ']'));
+        CHECK(load(db, err) && db.custom.empty());
+        DeleteFileW((dir + L"\\custom-layouts.json").c_str());
+        DeleteFileW((dir + L"\\applied-layouts.json").c_str());
+        RemoveDirectoryW(dir.c_str());
+    }
+
+    // ---- stress: MoveDivider on a grid with tiny columns must stay sane (clamp bounds) ----
+    {
+        RECT work{ 0, 0, 1000, 1000 };
+        GridInfo g = Grid(1, 3, { 10000 }, { 100, 100, 9800 }, { { 0, 1, 2 } });
+        GridInfo m = g;
+        MoveDivider(m, GapHit{ 1, 0 }, work, POINT{ 500, 0 }, 500);  // neighbours only 1% apart: no room to move
+        long long sum = 0;
+        for (int v : m.colPct) { CHECK(v > 0); sum += v; }
+        CHECK(sum == 10000);
+        // A normal grid still moves.
+        GridInfo n = EvenGrid(1, 2);
+        MoveDivider(n, GapHit{ 1, 0 }, work, POINT{ 300, 0 }, 500);
+        CHECK(n.colPct[0] == 3000 && n.colPct[1] == 7000);
+    }
+
+    // ---- stress: a gap wider than the zones must not invert zone rects ----
+    {
+        RECT work{ 0, 0, 200, 100 };
+        auto zones = GridZones(EvenGrid(1, 2), work, 300);  // spacing far bigger than the work area
+        CHECK(zones.size() == 2);
+        for (auto& z : zones) {
+            CHECK(z.actual.right > z.actual.left);
+            CHECK(z.actual.bottom > z.actual.top);
+            CHECK(z.actual.left >= z.logical.left && z.actual.right <= z.logical.right);
+        }
+        ComboGrid g = BuildCombos(zones, 2);
+        CHECK(!g.combos.empty());
+        for (auto& c : g.combos) {
+            CHECK(c.actual.right > c.actual.left);
+            CHECK(c.actual.bottom > c.actual.top);
+        }
+    }
+
+    // ---- stress: SnapResize never returns an invalid index or an inverted rect ----
+    {
+        RECT work{ 0, 0, 2880, 1704 };
+        ComboGrid g = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);
+        CHECK(SnapResize(g, -1, RECT{ 0, 0, 10, 10 }, RECT{ 5, 5, 50, 50 }, 15) == -1);
+        int cur = ByZones(g, "0");
+        RECT z0 = g.combos[cur].actual;
+        CHECK(SnapResize(g, cur, z0, z0, 15) == cur);                       // unchanged
+        CHECK(SnapResize(g, cur, z0, RECT{ z0.left - 5000, z0.top - 5000, z0.right + 5000, z0.bottom + 5000 }, 15) >= 0);  // dragged far outside
+        CHECK(SnapResize(g, cur, z0, RECT{ z0.right + 100, z0.top, z0.left - 100, z0.bottom }, 15) >= 0);                  // inverted rect
+        CHECK(SnapResize(g, cur, z0, RECT{ 0, 0, 1, 1 }, 15) >= 0);          // collapsed to nothing
+    }
+
+    // ---- stress: a single-zone grid walks nowhere but stays valid ----
+    {
+        ComboGrid g = BuildCombos(GridZones(EvenGrid(1, 1), RECT{ 0, 0, 1920, 1080 }, 0), 2);
+        CHECK(g.combos.size() == 1);
+        CHECK(StepCombo(g, 0, Dir::Right, false) == -1);
+        CHECK(StepCombo(g, 0, Dir::Down, true) == -1);
+        CHECK(EntryCombo(g, Dir::Left, 0.0, 1.0) == 0);
+        CHECK(MatchCombo(g, RECT{ 100, 100, 500, 500 }) == 0);
+    }
+
+    // ---- stress: organize with far more windows than zones places every one somewhere sane ----
+    {
+        RECT work{ 0, 0, 2880, 1704 };
+        ComboGrid g = BuildCombos(GridZones(EvenGrid(2, 2), work, 15), 2);
+        std::vector<WindowTarget> wins;
+        for (int i = 0; i < 12; ++i) wins.push_back(WindowTarget{ RECT{ i * 10, i * 10, i * 10 + 400, i * 10 + 300 }, -1 });
+        auto plan = AssignToGrid(g, wins);
+        CHECK(plan.size() == wins.size());
+        int placed = 0;
+        std::vector<RECT> used;
+        for (size_t i = 0; i < plan.size(); ++i) {
+            if (plan[i] < 0) continue;
+            ++placed;
+            CHECK(plan[i] < (int)g.combos.size());
+            RECT r = g.combos[plan[i]].actual;
+            CHECK(r.right > r.left && r.bottom > r.top);
+            for (RECT& u : used) CHECK(!RectsOverlap(r, u));  // no two windows in the same spot
+            used.push_back(r);
+        }
+        CHECK(placed == 4);  // a 2x2 grid with max_span 2 fits exactly four windows
+    }
+
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

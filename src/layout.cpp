@@ -2,6 +2,7 @@
 #include "json.h"
 #include <shlobj.h>
 #include <algorithm>
+#include <climits>
 #include <fstream>
 #include <sstream>
 
@@ -43,6 +44,40 @@ static std::string Upper(std::string s) {
     return s;
 }
 
+// A grid read from disk must be usable before anything trusts it: positive percentages that
+// sum to 10000, a cell map of the right shape, and every zone id one rectangular block of cells.
+// Hand-edited or corrupted files otherwise produce inverted or overlapping zones downstream.
+static bool ValidGrid(const GridInfo& g) {
+    if (g.rows <= 0 || g.cols <= 0) return false;
+    if ((int)g.rowPct.size() != g.rows || (int)g.colPct.size() != g.cols || (int)g.cellMap.size() != g.rows) return false;
+    for (auto& r : g.cellMap)
+        if ((int)r.size() != g.cols) return false;
+    auto pctOk = [](const std::vector<int>& v) {
+        long long sum = 0;
+        for (int x : v) {
+            if (x <= 0) return false;
+            sum += x;
+        }
+        return sum == 10000;
+    };
+    if (!pctOk(g.rowPct) || !pctOk(g.colPct)) return false;
+    int cells = g.rows * g.cols;
+    std::vector<int> minR(cells, INT_MAX), maxR(cells, -1), minC(cells, INT_MAX), maxC(cells, -1), count(cells, 0);
+    for (int r = 0; r < g.rows; ++r)
+        for (int c = 0; c < g.cols; ++c) {
+            int id = g.cellMap[r][c];
+            if (id < 0 || id >= cells) return false;
+            minR[id] = std::min(minR[id], r);
+            maxR[id] = std::max(maxR[id], r);
+            minC[id] = std::min(minC[id], c);
+            maxC[id] = std::max(maxC[id], c);
+            ++count[id];
+        }
+    for (int id = 0; id < cells; ++id)
+        if (count[id] && count[id] != (maxR[id] - minR[id] + 1) * (maxC[id] - minC[id] + 1)) return false;
+    return true;
+}
+
 static bool ParseCustom(const JVal& v, CustomLayout& l) {
     l.uuid = Upper(v.strAt("uuid"));
     l.name = v.strAt("name");
@@ -62,9 +97,7 @@ static bool ParseCustom(const JVal& v, CustomLayout& l) {
                 for (auto& x : row.a) r.push_back(x.asInt());
                 g.cellMap.push_back(r);
             }
-        if (g.rows <= 0 || g.cols <= 0 || (int)g.rowPct.size() != g.rows || (int)g.colPct.size() != g.cols || (int)g.cellMap.size() != g.rows) return false;
-        for (auto& r : g.cellMap) if ((int)r.size() != g.cols) return false;
-        return true;
+        return ValidGrid(g);
     }
     if (type == "canvas") {
         l.isGrid = false;
@@ -72,8 +105,9 @@ static bool ParseCustom(const JVal& v, CustomLayout& l) {
         l.canvas.refH = info->intAt("ref-height");
         if (auto a = info->get("zones"))
             for (auto& z : a->a) {
-                int x = z.intAt("X"), y = z.intAt("Y");
-                l.canvas.zones.push_back(RECT{ x, y, x + z.intAt("width"), y + z.intAt("height") });
+                int x = z.intAt("X"), y = z.intAt("Y"), w = z.intAt("width"), h = z.intAt("height");
+                if (w <= 0 || h <= 0) return false;
+                l.canvas.zones.push_back(RECT{ x, y, x + w, y + h });
             }
         return l.canvas.refW > 0 && l.canvas.refH > 0;
     }
@@ -166,6 +200,9 @@ std::vector<Zone> GridZones(const GridInfo& gi, RECT work, int spacing) {
             A.top += r == 0 ? spacing : spacing / 2;
             A.right -= maxCol == gi.cols - 1 ? spacing : spacing / 2;
             A.bottom -= maxRow == gi.rows - 1 ? spacing : spacing / 2;
+            // A gap wider than the zone would invert the rect; fall back to the logical one.
+            if (A.right - A.left < 1) { A.left = L.left; A.right = L.right; }
+            if (A.bottom - A.top < 1) { A.top = L.top; A.bottom = L.bottom; }
             zones.push_back(Zone{ id, L, A });
         }
     std::sort(zones.begin(), zones.end(), [](const Zone& a, const Zone& b) { return a.id < b.id; });
@@ -221,6 +258,7 @@ void MoveDivider(GridInfo& g, GapHit hit, RECT work, POINT p, int minPct) {
     auto move = [&](std::vector<int>& pct, int idx, int pos, int origin, int length) {
         std::vector<int> c{ 0 };
         for (int v : pct) c.push_back(c.back() + v);
+        if (c[idx + 1] - c[idx - 1] < 2 * minPct) return;  // neighbours too close: nowhere to move between
         int u = (int)((long long)(pos - origin) * 10000 / std::max(1, length));
         u = std::clamp(u, c[idx - 1] + minPct, c[idx + 1] - minPct);
         pct[idx - 1] = u - c[idx - 1];
