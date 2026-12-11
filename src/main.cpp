@@ -1066,9 +1066,14 @@ static void CascadeLeftovers(const std::vector<size_t>& ids, const std::vector<O
 //   that did not fit, or sit on a monitor without a layout — spread over the other monitors, largest
 //   first, into the free zone that fits their size best.
 // - More windows than zones: every window shrinks into a single zone, which frees the zones the wide
-//   ones covered, and those freed zones take the windows that did not fit before. Whatever is still
-//   left over is cascaded on the main monitor, all of it one zone in size, stepped so that every
-//   title bar stays visible and with the active window in front.
+//   ones covered, and those freed zones take the windows that did not fit before.
+// - A window that still has no zone: the wide windows yield to it. A window spanning several zones
+//   shrinks into the single zone it sits in most, which frees the zones it covered, and the window
+//   without a zone takes one of the freed combinations. Only as much yields as is needed: the
+//   shrinking stops as soon as every window without a zone has one.
+// - Whatever still has no zone when no wide window is left to yield is cascaded on the main monitor,
+//   all of it one zone in size, stepped so that every title bar stays visible and with the active
+//   window in front.
 void OrganizeAll() {
     if (g_organizing) return;   // the restore wait below can deliver another press
     g_organizing = true;
@@ -1121,40 +1126,46 @@ void OrganizeAll() {
     // Second pass: the windows that did not fit take a free combination on another monitor — at
     // their own size when one fits them. The best size match wins; on a tie, the combination closest
     // to where the window is now. Largest windows first, so they find room before the small ones
-    // take what is left.
+    // take what is left. Runs again whenever a wide window yields its zones below, so the freed
+    // combinations go to the windows that need them.
+    auto assignOverflow = [&](const std::vector<size_t>& ids) {
+        std::vector<size_t> order = ids;
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            return RectArea(wins[a].rect) > RectArea(wins[b].rect);
+        });
+        for (size_t i : order) {
+            if (plan[i].combo >= 0) continue;
+            POINT wc{ (wins[i].rect.left + wins[i].rect.right) / 2, (wins[i].rect.top + wins[i].rect.bottom) / 2 };
+            double bestFit = -1;
+            long long bestDist = LLONG_MAX;
+            size_t bestMon = SIZE_MAX;
+            int bestCombo = -1;
+            for (size_t mi = 0; mi < g_mons.size(); ++mi) {
+                if (!g_mons[mi].ok) continue;
+                for (int k = 0; k < (int)g_mons[mi].grid.combos.size(); ++k) {
+                    if (tooMany && g_mons[mi].grid.combos[k].zones.size() != 1) continue;  // more windows than zones: one zone each
+                    const RECT& r = g_mons[mi].grid.combos[k].actual;
+                    bool clash = false;
+                    for (const RECT& p : placed[mi]) if (RectsOverlap(r, p)) { clash = true; break; }
+                    if (clash) continue;  // would overlap a window already placed on this monitor
+                    double fit = SizeFit(wins[i].rect, r);
+                    long long dx = (long long)((r.left + r.right) / 2) - wc.x, dy = (long long)((r.top + r.bottom) / 2) - wc.y;
+                    long long dist = dx * dx + dy * dy;
+                    if (fit > bestFit || (fit == bestFit && dist < bestDist)) {
+                        bestFit = fit; bestDist = dist; bestMon = mi; bestCombo = k;
+                    }
+                }
+            }
+            if (bestCombo >= 0) {
+                plan[i] = Placement{ bestMon, bestCombo };
+                placed[bestMon].push_back(g_mons[bestMon].grid.combos[bestCombo].actual);
+            }
+        }
+    };
     std::vector<size_t> overflow;
     for (size_t i = 0; i < wins.size(); ++i)
         if (plan[i].combo < 0) overflow.push_back(i);
-    std::stable_sort(overflow.begin(), overflow.end(), [&](size_t a, size_t b) {
-        return RectArea(wins[a].rect) > RectArea(wins[b].rect);
-    });
-    for (size_t i : overflow) {
-        POINT wc{ (wins[i].rect.left + wins[i].rect.right) / 2, (wins[i].rect.top + wins[i].rect.bottom) / 2 };
-        double bestFit = -1;
-        long long bestDist = LLONG_MAX;
-        size_t bestMon = SIZE_MAX;
-        int bestCombo = -1;
-        for (size_t mi = 0; mi < g_mons.size(); ++mi) {
-            if (!g_mons[mi].ok) continue;
-            for (int k = 0; k < (int)g_mons[mi].grid.combos.size(); ++k) {
-                if (tooMany && g_mons[mi].grid.combos[k].zones.size() != 1) continue;  // more windows than zones: one zone each
-                const RECT& r = g_mons[mi].grid.combos[k].actual;
-                bool clash = false;
-                for (const RECT& p : placed[mi]) if (RectsOverlap(r, p)) { clash = true; break; }
-                if (clash) continue;  // would overlap a window already placed on this monitor
-                double fit = SizeFit(wins[i].rect, r);
-                long long dx = (long long)((r.left + r.right) / 2) - wc.x, dy = (long long)((r.top + r.bottom) / 2) - wc.y;
-                long long dist = dx * dx + dy * dy;
-                if (fit > bestFit || (fit == bestFit && dist < bestDist)) {
-                    bestFit = fit; bestDist = dist; bestMon = mi; bestCombo = k;
-                }
-            }
-        }
-        if (bestCombo >= 0) {
-            plan[i] = Placement{ bestMon, bestCombo };
-            placed[bestMon].push_back(g_mons[bestMon].grid.combos[bestCombo].actual);
-        }
-    }
+    assignOverflow(overflow);
 
     // Fewer windows than zones: the layout should fill the desktop, not just part of it.
     if (!tooMany) {
@@ -1200,8 +1211,96 @@ void OrganizeAll() {
         }
     }
 
+    // The windows that still have no zone — every free combination is taken, or none of them fits
+    // their size — are placed by making the wide windows yield: a window spanning several zones
+    // shrinks into the single zone it covers most, which frees the zones it covered, and a window
+    // without a zone takes one of the freed combinations. Only as much yields as is needed: the
+    // shrinking stops as soon as every window without a zone has one. Whatever still has no zone
+    // when no wide window is left to yield cascades on the main monitor.
+    for (;;) {
+        std::vector<size_t> left;
+        for (size_t i = 0; i < wins.size(); ++i)
+            if (plan[i].combo < 0) left.push_back(i);
+        if (left.empty()) break;
+        std::stable_sort(left.begin(), left.end(), [&](size_t a, size_t b) {
+            return RectArea(wins[a].rect) > RectArea(wins[b].rect);
+        });
+        // The wide window that yields: the one whose shrink frees a combination for the largest
+        // window without a zone. Scored by how well the best freed combination fits it; on a tie,
+        // the wide window that gives up the least — the smallest combination — shrinks first.
+        double bestScore = -1;
+        long long bestGiveUp = LLONG_MAX;
+        size_t bestYield = SIZE_MAX;
+        int bestInto = -1;
+        for (size_t y = 0; y < wins.size(); ++y) {
+            if (plan[y].combo < 0 || plan[y].mon == SIZE_MAX) continue;
+            const MonCtx& my = g_mons[plan[y].mon];
+            const Combo& cy = my.grid.combos[plan[y].combo];
+            if (cy.zones.size() < 2) continue;  // already a single zone: nothing to yield
+            // The single zone of the combination the window covers most: where it shrinks into, the
+            // same rule a window follows when it gives up zones in AssignToGrid.
+            int into = -1;
+            long long bestCover = -1, bestDist = LLONG_MAX;
+            POINT wc{ (wins[y].rect.left + wins[y].rect.right) / 2, (wins[y].rect.top + wins[y].rect.bottom) / 2 };
+            for (int k = 0; k < (int)my.grid.combos.size(); ++k) {
+                const Combo& s = my.grid.combos[k];
+                if (s.zones.size() != 1) continue;
+                if (std::find(cy.zones.begin(), cy.zones.end(), s.zones[0]) == cy.zones.end()) continue;
+                long long iw = std::max(0LL, (long long)std::min(wins[y].rect.right, s.actual.right) - (long long)std::max(wins[y].rect.left, s.actual.left));
+                long long ih = std::max(0LL, (long long)std::min(wins[y].rect.bottom, s.actual.bottom) - (long long)std::max(wins[y].rect.top, s.actual.top));
+                long long cover = iw * ih;
+                long long dx = (long long)((s.actual.left + s.actual.right) / 2) - wc.x;
+                long long dy = (long long)((s.actual.top + s.actual.bottom) / 2) - wc.y;
+                long long dist = dx * dx + dy * dy;
+                if (cover > bestCover || (cover == bestCover && dist < bestDist)) {
+                    bestCover = cover; bestDist = dist; into = k;
+                }
+            }
+            if (into < 0) continue;
+            // Would the shrink free a combination? The placed rects of this monitor with the
+            // combination replaced by the single zone; a combination is free when it overlaps none
+            // of them. The largest window without a zone scores the candidate by how well the best
+            // freed combination fits it.
+            std::vector<RECT> sim = placed[plan[y].mon];
+            for (RECT& p : sim)
+                if (EqualRect(&p, &cy.actual)) { p = my.grid.combos[into].actual; break; }
+            bool helps = false;
+            double score = -1;
+            for (size_t mi = 0; mi < g_mons.size(); ++mi) {
+                if (!g_mons[mi].ok) continue;
+                const std::vector<RECT>& pr = (mi == plan[y].mon) ? sim : placed[mi];
+                for (int k = 0; k < (int)g_mons[mi].grid.combos.size(); ++k) {
+                    if (tooMany && g_mons[mi].grid.combos[k].zones.size() != 1) continue;
+                    const RECT& r = g_mons[mi].grid.combos[k].actual;
+                    bool clash = false;
+                    for (const RECT& p : pr) if (RectsOverlap(r, p)) { clash = true; break; }
+                    if (clash) continue;
+                    helps = true;  // a combination is free now that was not before the shrink
+                    double fit = SizeFit(wins[left[0]].rect, r);
+                    if (fit > score) score = fit;
+                }
+            }
+            if (!helps) continue;
+            long long giveUp = RectArea(cy.actual);
+            if (score > bestScore || (score == bestScore && giveUp < bestGiveUp)) {
+                bestScore = score; bestGiveUp = giveUp; bestYield = y; bestInto = into;
+            }
+        }
+        if (bestYield == SIZE_MAX) break;  // no wide window can help: the rest cascades
+        // The wide window yields: it shrinks into the single zone, and the combination it frees goes
+        // to the windows that did not have one.
+        plan[bestYield].combo = bestInto;
+        // Rebuild the placed rects from the plan: the grow step above changes combinations without
+        // touching them, and this shrink just did.
+        for (auto& v : placed) v.clear();
+        for (size_t i = 0; i < wins.size(); ++i)
+            if (plan[i].combo >= 0)
+                placed[plan[i].mon].push_back(g_mons[plan[i].mon].grid.combos[plan[i].combo].actual);
+        assignOverflow(left);
+    }
+
     for (size_t i = 0; i < wins.size(); ++i) {
-        if (plan[i].combo < 0) continue;  // no zone for it: cascaded or grid-tiled below
+        if (plan[i].combo < 0) continue;  // no zone for it: cascaded below
         const MonCtx& m = g_mons[plan[i].mon];
         const Combo& c = m.grid.combos[plan[i].combo];
         if (plan[i].mon == wins[i].mon && plan[i].combo == wins[i].keep && EqualRect(&wins[i].rect, &c.actual)) continue;  // already there
@@ -1210,9 +1309,9 @@ void OrganizeAll() {
     }
 
     // Windows that still have no zone: they cascade on the main monitor, stepped so that every title
-    // bar stays visible. That happens when a monitor has more windows than it has zones, or when a
-    // window is wider than any single zone anywhere - a browser with a minimum window width, for
-    // instance - and no free combination fits it. It must never float in the middle of the screen:
+    // bar stays visible. That happens when even the wide windows have yielded their extra zones and
+    // no free combination fits them - a monitor with more windows than it has zones, or a window
+    // wider than any zone anywhere, for instance. It must never float in the middle of the screen:
     // a window the layout cannot hold is placed somewhere visible, exactly like any other leftover.
     std::vector<size_t> leftover;
     for (size_t i = 0; i < wins.size(); ++i)
