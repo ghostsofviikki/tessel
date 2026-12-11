@@ -871,6 +871,41 @@ struct OrganizeWindow { HWND w; size_t mon; RECT rect; int keep; };
 
 static bool g_organizing;   // the restore wait pumps messages; a second press must not re-enter
 
+// Win+D does not minimize every window at once: the shell walks them one by one, with animation,
+// and with a handful of windows the wave takes a few hundred milliseconds. Organizing in the middle
+// of it finds the windows not yet iconic, restores nothing, and the wave then lands on the already
+// organized windows and minimizes them again - the press looks like it did nothing. So wait until
+// the set of iconic windows has stopped changing before organizing anything.
+struct WinIconicState { HWND w; bool iconic;
+    bool operator==(const WinIconicState& o) const { return w == o.w && iconic == o.iconic; } };
+
+static void SampleIconicStates(std::vector<WinIconicState>& out) {
+    out.clear();
+    EnumWindows([](HWND w, LPARAM lp) -> BOOL {
+        if (IsWindowVisible(w))
+            ((std::vector<WinIconicState>*)lp)->push_back(WinIconicState{ w, IsIconic(w) != FALSE });
+        return TRUE;
+    }, (LPARAM)&out);
+    std::sort(out.begin(), out.end(), [](const WinIconicState& a, const WinIconicState& b) { return a.w < b.w; });
+}
+
+static void WaitForMinimizeWave() {
+    std::vector<WinIconicState> prev, now;
+    SampleIconicStates(prev);
+    int stable = 0;
+    for (int i = 0; i < 20 && stable < 2; ++i) {   // two identical samples in a row, up to ~2 s
+        Sleep(100);
+        MSG msg;                                    // keep the message loop alive while waiting
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        SampleIconicStates(now);
+        if (now == prev) ++stable;
+        else { stable = 0; prev = std::move(now); }
+    }
+}
+
 // Which minimized windows the organizer will bring out: the same filter as the placement pass,
 // with the cloak check set aside, because a minimized UWP window is always cloaked.
 static BOOL CALLBACK RestoreProc(HWND w, LPARAM lp) {
@@ -1042,6 +1077,7 @@ void OrganizeAll() {
         g_vd = vd;
         g_mons = BuildMonitors(g_db, vd, g_cfg.maxSpan);
     }
+    WaitForMinimizeWave();   // a Win+D minimize wave may still be landing; wait it out first
     int restored = RestoreMinimized();
     std::vector<OrganizeWindow> wins;
     EnumWindows(OrganizeProc, (LPARAM)&wins);
@@ -1230,6 +1266,10 @@ void OrganizeAll() {
             SetWindowPos(wins[i].w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
     }
+    // Safety net: a slow wave, or a window minimized mid-organize, can leave windows iconic after
+    // the placement. They are already in their zone, so bringing them back out is all they need.
+    int late = RestoreMinimized();
+    if (late) CrashLog(L"organize: %d window(s) restored after a late minimize wave", late);
     CrashLog(L"organize: %d windows, %d restored, %d without a zone", (int)wins.size(), restored, (int)leftover.size());
     g_organizing = false;
 }
