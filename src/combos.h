@@ -71,11 +71,13 @@ void FillEmptyZones(const ComboGrid& g, const std::vector<WindowTarget>& windows
 // split allows. Returns false when the layout cannot be split into that many combinations (the max
 // span is too small, or the cells do not form rectangles); the plan is then left as it was.
 bool FillAllZones(const ComboGrid& g, const std::vector<WindowTarget>& windows, std::vector<int>& plan);
-// The rect of window i in a cascade of n windows of size w x h, stepped down-right by `step` from
-// the top-left corner of work. When the full step would run past the monitor the step shrinks; when
-// that is still too much, the windows shrink too (keeping their shape, down to minW x minH), so every
-// title bar stays visible and the last window stays inside the work area.
-RECT CascadeRect(const RECT& work, int w, int h, int n, int i, int step, int minW, int minH);
+// The rect of window i in a cascade of n windows, stepped down-right by `step` from the zone at the
+// top-left of the work area: every window is the size of that zone, and the first one steps in once
+// so the title bar of the window in the zone underneath stays visible. When the full step would run
+// past the monitor the step shrinks; when that is still too much, the windows shrink too (keeping
+// their shape, down to minW x minH), so every title bar stays visible and the last window stays
+// inside the work area.
+RECT CascadeRect(const RECT& work, const RECT& zone, int n, int i, int step, int minW, int minH);
 // The combination in `to` that corresponds to combination idx of `from` after a layout change:
 // the same cells and zones when the grid shape is unchanged, otherwise the closest by relative position.
 int MapCombo(const ComboGrid& from, int idx, const ComboGrid& to);

@@ -905,24 +905,35 @@ static size_t CascadeMonitor() {
     return g_mons.empty() ? SIZE_MAX : 0;
 }
 
-// One zone's size on that monitor: its smallest single zone, or a third of the work area when the
-// monitor has no layout of its own.
-static SIZE CascadeZone(size_t mon) {
+// The zone the cascade starts from: the single zone nearest the top-left corner of the work area,
+// which the first cascade window covers. Without a layout, a third of the work area stands in for it.
+static RECT CascadeZone(size_t mon) {
     const MonCtx& m = g_mons[mon];
-    int w = 0, h = 0;
+    RECT best{};
+    bool found = false;
+    long long bestDist = LLONG_MAX;
     if (m.ok) {
         for (const Combo& c : m.grid.combos) {
             if (c.zones.size() != 1) continue;
-            int cw = (int)(c.actual.right - c.actual.left), ch = (int)(c.actual.bottom - c.actual.top);
-            if (cw <= 0 || ch <= 0) continue;
-            if (w == 0 || (long long)cw * ch < (long long)w * h) { w = cw; h = ch; }
+            long long dx = (long long)c.actual.left - m.work.left, dy = (long long)c.actual.top - m.work.top;
+            long long dist = dx * dx + dy * dy;
+            if (!found || dist < bestDist) { found = true; bestDist = dist; best = c.actual; }
         }
     }
-    if (w <= 0 || h <= 0) {
-        w = std::max(1, (int)(m.work.right - m.work.left) / 3);
-        h = std::max(1, (int)(m.work.bottom - m.work.top) / 2);
+    if (!found) {
+        best = RECT{ m.work.left, m.work.top,
+                     m.work.left + std::max(1, (int)(m.work.right - m.work.left) / 3),
+                     m.work.top + std::max(1, (int)(m.work.bottom - m.work.top) / 2) };
     }
-    return SIZE{ w, h };
+    return best;
+}
+
+// Bring a window to the front of the normal z-order. A background process may not reorder another
+// process's window with HWND_TOP (the shell ignores the call and reports success), but the topmost
+// band is fair game, so the window is raised there and dropped out of it again straight away.
+static void RaiseWindow(HWND w) {
+    SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
 // Windows that found no zone: every one of them a single zone in size, stepped down-right from the
@@ -932,14 +943,14 @@ static void CascadeLeftovers(const std::vector<size_t>& ids, const std::vector<O
     size_t mon = CascadeMonitor();
     if (ids.empty() || mon == SIZE_MAX) return;
     const RECT work = g_mons[mon].work;
-    const SIZE zone = CascadeZone(mon);
+    const RECT zone = CascadeZone(mon);
     UINT dpiX = 96, dpiY = 96;
     if (FAILED(GetDpiForMonitor(g_mons[mon].h, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) dpiX = 96;
     const int dpi = (int)dpiX;
     // A title bar plus a small margin: the step that keeps every title bar visible.
     const int step = (int)GetSystemMetricsForDpi(SM_CYCAPTION, (UINT)dpi) + MulDiv(4, dpi, 96);
-    const int minW = std::min((int)zone.cx, MulDiv(240, dpi, 96));
-    const int minH = std::min((int)zone.cy, MulDiv(160, dpi, 96));
+    const int minW = std::min((int)(zone.right - zone.left), MulDiv(240, dpi, 96));
+    const int minH = std::min((int)(zone.bottom - zone.top), MulDiv(160, dpi, 96));
     // wins[] comes from EnumWindows, so it is in z-order, front first. Place the back of the stack
     // first and raise each window as it goes and the stacking survives; the active window is placed
     // last, so it ends up in front.
@@ -956,8 +967,8 @@ static void CascadeLeftovers(const std::vector<size_t>& ids, const std::vector<O
     const int n = (int)order.size();
     for (int k = 0; k < n; ++k) {
         HWND w = wins[order[k]].w;
-        PlaceWindow(w, CascadeRect(work, (int)zone.cx, (int)zone.cy, n, k, step, minW, minH));
-        SetWindowPos(w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        PlaceWindow(w, CascadeRect(work, zone, n, k, step, minW, minH));
+        RaiseWindow(w);
     }
 }
 

@@ -426,34 +426,40 @@ int main() {
         CHECK(whole[0] == ByZones(six, "0,1") && whole[1] == ByZones(six, "2,5") && whole[2] == ByZones(six, "3,4"));
     }
 
-    // Cascade: every window the same size, stepped down-right so each title bar stays visible, and
-    // never past the edge of the work area.
+    // Cascade: every window the size of the zone it starts from, stepped down-right so each title
+    // bar — including the one of the window in that zone — stays visible, and never past the edge of
+    // the work area.
     {
         RECT work{ 0, 0, 2880, 1704 };
-        RECT a = CascadeRect(work, 1400, 800, 1, 0, 40, 300, 200);
-        CHECK(a.left == 0 && a.top == 0 && a.right == 1400 && a.bottom == 800);
-        RECT b0 = CascadeRect(work, 1400, 800, 5, 0, 40, 300, 200);
-        RECT b1 = CascadeRect(work, 1400, 800, 5, 1, 40, 40, 40);
+        RECT zone{ 6, 6, 1406, 806 };   // the zone at the top-left of the work area
+        RECT a = CascadeRect(work, zone, 1, 0, 40, 300, 200);
+        CHECK(a.left == zone.left + 40 && a.top == zone.top + 40);
+        CHECK((a.right - a.left) == (zone.right - zone.left) && (a.bottom - a.top) == (zone.bottom - zone.top));
+        RECT b0 = CascadeRect(work, zone, 5, 0, 40, 300, 200);
+        RECT b1 = CascadeRect(work, zone, 5, 1, 40, 40, 40);
         CHECK(b1.left - b0.left == 40 && b1.top - b0.top == 40);
-        RECT b4 = CascadeRect(work, 1400, 800, 5, 4, 40, 300, 200);
+        RECT b4 = CascadeRect(work, zone, 5, 4, 40, 300, 200);
         CHECK(b4.right <= work.right && b4.bottom <= work.bottom);
         CHECK((b4.right - b4.left) == (b0.right - b0.left) && (b4.bottom - b4.top) == (b0.bottom - b0.top));
         // Too little room for a full step: the step shrinks so the last window still fits.
         RECT small{ 0, 0, 1000, 700 };
-        RECT c0 = CascadeRect(small, 600, 400, 8, 0, 40, 200, 120);
-        RECT c7 = CascadeRect(small, 600, 400, 8, 7, 40, 200, 120);
-        CHECK(c0.left == 0 && c0.top == 0);
+        RECT szone{ 0, 0, 600, 400 };
+        RECT c0 = CascadeRect(small, szone, 8, 0, 40, 200, 120);
+        RECT c7 = CascadeRect(small, szone, 8, 7, 40, 200, 120);
+        CHECK(c0.left > 0 && c0.top > 0);
         CHECK(c7.right <= 1000 && c7.bottom <= 700 && c7.left > c0.left && c7.top > c0.top);
         // Far too many windows: they shrink down to the floor, and every one still stays on the monitor.
         RECT tight{ 0, 0, 800, 600 };
+        RECT tzone{ 0, 0, 400, 300 };
         for (int i = 0; i < 30; ++i) {
-            RECT r = CascadeRect(tight, 400, 300, 30, i, 40, 100, 80);
+            RECT r = CascadeRect(tight, tzone, 30, i, 40, 100, 80);
             CHECK(r.left >= 0 && r.top >= 0 && r.right <= 800 && r.bottom <= 600);
             CHECK(r.right - r.left >= 100 && r.bottom - r.top >= 80);
         }
-        // A window bigger than the work area is cut down to it.
-        RECT big = CascadeRect(tight, 2000, 1500, 1, 0, 40, 100, 80);
-        CHECK(big.left == 0 && big.top == 0 && big.right == 800 && big.bottom == 600);
+        // A zone bigger than the work area is cut down to it.
+        RECT big = CascadeRect(tight, RECT{ 0, 0, 2000, 1500 }, 1, 0, 40, 100, 80);
+        CHECK(big.left >= 0 && big.top >= 0 && big.right <= 800 && big.bottom <= 600);
+        CHECK((big.right - big.left) <= 800 && (big.bottom - big.top) <= 600);
     }
 
     // Save / apply round trip on a temp copy of FancyZones-style files.

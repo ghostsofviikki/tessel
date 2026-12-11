@@ -485,37 +485,39 @@ bool FillAllZones(const ComboGrid& g, const std::vector<WindowTarget>& windows, 
     return true;
 }
 
-RECT CascadeRect(const RECT& work, int w, int h, int n, int i, int step, int minW, int minH) {
+RECT CascadeRect(const RECT& work, const RECT& zone, int n, int i, int step, int minW, int minH) {
     const int workW = std::max(1, (int)(work.right - work.left));
     const int workH = std::max(1, (int)(work.bottom - work.top));
-    w = std::clamp(w, 1, workW);
-    h = std::clamp(h, 1, workH);
+    int w = std::clamp((int)(zone.right - zone.left), 1, workW);
+    int h = std::clamp((int)(zone.bottom - zone.top), 1, workH);
+    const int left = std::clamp((int)zone.left, (int)work.left, (int)work.right - w);
+    const int top = std::clamp((int)zone.top, (int)work.top, (int)work.bottom - h);
     if (n < 1) n = 1;
     i = std::clamp(i, 0, n - 1);
     step = std::max(1, step);
     minW = std::clamp(minW, 1, w);
     minH = std::clamp(minH, 1, h);
     // The step that keeps the last window inside the work area, and never longer than a title bar.
-    auto axisStep = [&](int size, int avail) {
-        if (n <= 1) return step;
-        return std::max(1, std::min(step, (avail - size) / (n - 1)));
+    // The first window steps in once, so the zone underneath keeps showing its title bar.
+    auto axisStep = [&](int size, int from, int to) {
+        return std::max(1, std::min(step, (to - from - size) / n));
     };
-    int sx = axisStep(w, workW), sy = axisStep(h, workH);
-    if (n > 1 && (sx < step || sy < step)) {
+    int sx = axisStep(w, left, (int)work.right), sy = axisStep(h, top, (int)work.bottom);
+    if (sx < step || sy < step) {
         // No room for the full step: shrink the window (keeping the zone's shape) so that every title
         // bar still shows, down to minW x minH.
-        int maxW = std::max(minW, workW - (n - 1) * step);
-        int maxH = std::max(minH, workH - (n - 1) * step);
+        int maxW = std::max(minW, (int)work.right - left - n * step);
+        int maxH = std::max(minH, (int)work.bottom - top - n * step);
         if (w > maxW || h > maxH) {
             double s = std::min((double)maxW / (double)w, (double)maxH / (double)h);
             w = std::clamp((int)(w * s), minW, maxW);
             h = std::clamp((int)(h * s), minH, maxH);
         }
-        sx = axisStep(w, workW);
-        sy = axisStep(h, workH);
+        sx = axisStep(w, left, (int)work.right);
+        sy = axisStep(h, top, (int)work.bottom);
     }
-    int x = std::min((int)work.left + i * sx, (int)work.right - w);
-    int y = std::min((int)work.top + i * sy, (int)work.bottom - h);
+    int x = std::min(left + (i + 1) * sx, (int)work.right - w);
+    int y = std::min(top + (i + 1) * sy, (int)work.bottom - h);
     x = std::max(x, (int)work.left);
     y = std::max(y, (int)work.top);
     return RECT{ x, y, x + w, y + h };
