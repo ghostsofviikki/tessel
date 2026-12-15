@@ -200,7 +200,8 @@ std::vector<Widget> Build() {
     toggle(L"Snap a dragged window on release", ID_T_SNAPRELEASE, g_cfg.snapOnRelease);
     toggle(L"Drag between windows to resize", ID_T_GAP, g_cfg.gapDrag);
     seg(L"Dragging a window edge", ID_SEG_EDGES, { L"Snap", L"Lines", L"Off" }, g_cfg.edgeResize == 1 ? 0 : g_cfg.edgeResize == 2 ? 1 : 2);
-    // Middle-click on a title bar: Off, normal title bars only (browsers keep closing the tab), or every window.
+    // Middle-click on a title bar: Off, normal title bars only (browsers keep closing the tab), or
+    // every window - a middle-clicked tab still closes just the tab, not the window.
     seg(L"Middle-click title bar", ID_SEG_MIDDLE, { L"Off", L"Normal", L"All" }, g_cfg.middleClickClose);
     // Zone snapping: how far the two/four-zone area reaches into the zones, plus its on/off switch.
     label(L"Zone snapping", 384 - 172);

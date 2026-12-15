@@ -16,12 +16,15 @@
 #include <shlobj.h>
 #include <shellscalingapi.h>
 #include <dwmapi.h>
+#include <UIAutomation.h>
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <map>
 #include <climits>
 #include <cstdio>
 #include <cwctype>
+#include <mutex>
 #include <sstream>
 
 static constexpr UINT WM_APP_SNAP = WM_APP + 1;
@@ -92,7 +95,8 @@ static const char* kDefaultIni =
     "; line (moves the zone line, resizing the neighbours too), off (free resize). Shift swaps snap and line.\r\n"
     "edge_resize=snap\r\n"
     "; Middle-click a window's title bar to close it: 0 off, 1 normal title bars only (a browser with\r\n"
-    "; its tab strip then keeps closing the tab you middle-click), 2 every window, browsers included\r\n"
+    "; its tab strip then keeps closing the tab you middle-click), 2 every window - on a browser tab\r\n"
+    "; the tab closes instead of the window (Tes asks UI Automation where the click landed)\r\n"
     "middle_click_close=2\r\n"
     "; Briefly highlight the target rectangle\r\n"
     "overlay=1\r\n"
@@ -632,13 +636,105 @@ int CurrentCombo(HWND w, const MonCtx& m) {
     return -1;
 }
 
+// ---------- is the middle-clicked strip a tab strip? ----------
+// Mode 2 also covers the strip of a window that draws its own title bar - a browser's tab strip, a
+// terminal's tab row - but middle-clicking a tab should close the tab, not the app, and only UI
+// Automation can tell which of the two a press landed on. The hook cannot ask there: a
+// cross-process UIA call can take arbitrarily long, and Windows removes a low-level hook that
+// stays busy. So the hook consumes the press and hands the point to a worker thread, which asks
+// UI Automation where the click landed. On a tab the middle click is sent back to the app (the
+// two button messages at the same spot), and the app closes its own tab; anywhere else on the
+// strip Tes closes the window. Because the app never sees the press before the verdict, the UIA
+// tree is still in its pre-click state when it is asked - no race with the app closing the tab
+// and re-laying the strip out from under the point. When UI Automation cannot answer at all
+// (busy browser, call failed), the click goes back to the app as well: a tab then closes itself
+// and a bare strip does nothing, which beats guessing and killing the window.
+struct TabCheck { HWND w; POINT p; };
+std::mutex s_tabMu;
+std::deque<TabCheck> s_tabQ;
+HANDLE s_tabWake;
+
+// 1 when the point is on a tab (or inside a tab strip), 0 when UI Automation says it plainly is
+// not one, -1 when it could not answer.
+int PointOnTab(IUIAutomation* uia, IUIAutomationTreeWalker* walker, POINT p) {
+    if (!uia || !walker) return -1;
+    IUIAutomationElement* el = nullptr;
+    if (FAILED(uia->ElementFromPoint(p, &el)) || !el) return -1;
+    int tab = 0;
+    for (int depth = 0; el && depth < 12; ++depth) {  // the tab itself, or a strip holding it
+        CONTROLTYPEID ct = 0;
+        if (SUCCEEDED(el->get_CurrentControlType(&ct)) &&
+            (ct == UIA_TabControlTypeId || ct == UIA_TabItemControlTypeId)) { tab = 1; break; }
+        IUIAutomationElement* next = nullptr;
+        if (FAILED(walker->GetParentElement(el, &next))) break;  // reached the top of the tree
+        el->Release();
+        el = next;
+    }
+    if (el) el->Release();
+    return tab;
+}
+
+// The press the hook consumed, delivered after the verdict: the two button messages the app
+// expects, at the same screen point, so its own handler closes the tab under it.
+void RedeliverMiddleClick(HWND w, POINT p) {
+    if (!IsWindow(w)) return;
+    POINT c = p;
+    ScreenToClient(w, &c);  // mouse messages carry client coordinates
+    LPARAM lp = MAKELPARAM((short)c.x, (short)c.y);
+    PostMessageW(w, WM_MBUTTONDOWN, 0, lp);
+    PostMessageW(w, WM_MBUTTONUP, 0, lp);
+}
+
+DWORD WINAPI TabCheckThread(LPVOID) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the thread lives as long as the process
+    IUIAutomation* uia = nullptr;
+    IUIAutomationTreeWalker* walker = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation, (void**)&uia)) && uia)
+        uia->get_RawViewWalker(&walker);
+    for (;;) {
+        WaitForSingleObject(s_tabWake, INFINITE);
+        for (;;) {
+            TabCheck t;
+            {
+                std::lock_guard<std::mutex> lock(s_tabMu);
+                if (s_tabQ.empty()) break;
+                t = s_tabQ.front();
+                s_tabQ.pop_front();
+            }
+            if (!IsWindow(t.w) || !IsSnappable(t.w, g_cfg.excluded)) continue;
+            RECT vr = VisualRect(t.w);
+            if (!PtInRect(&vr, t.p)) continue;  // the window moved away from the click
+            int onTab = PointOnTab(uia, walker, t.p);
+            if (onTab == 0) PostMessageW(t.w, WM_CLOSE, 0, 0);  // bare strip: close the window
+            else RedeliverMiddleClick(t.w, t.p);                // a tab (or no answer): the app decides
+        }
+    }
+}
+
+void QueueTabCheck(HWND w, POINT p) {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        s_tabWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        CreateThread(nullptr, 0, TabCheckThread, nullptr, 0, nullptr);
+    });
+    {
+        std::lock_guard<std::mutex> lock(s_tabMu);
+        for (const TabCheck& t : s_tabQ)
+            if (t.w == w) return;  // one pending check per window is enough
+        s_tabQ.push_back(TabCheck{ w, p });
+    }
+    SetEvent(s_tabWake);
+}
+
 // Middle-click on a title bar closes the window (middle_click_close). A normal title bar is the
 // strip between the top of the visible frame and the client area. A window that draws its own -
 // a browser with its tab strip - has client area up to the top; mode 2 then takes a strip-height
-// estimate (scaled by the monitor's DPI) so the whole strip closes the window (middle-clicking a
-// browser tab closes the window, not just the tab), while mode 1 leaves such windows to their
-// app. Excluded, shell and elevation-mismatched windows are left alone, like everywhere else in
-// Tes. The press is consumed, so the app never sees it (no middle-click paste).
+// estimate (scaled by the monitor's DPI) so the whole strip is covered - unless the click landed
+// on a tab, which closes just the tab (see the tab-check thread above) - while mode 1 leaves such
+// windows to their app entirely. Excluded, shell and elevation-mismatched windows are left alone,
+// like everywhere else in Tes. On a custom strip the press is always consumed: the app only sees
+// it again when the verdict was "a tab", so it never reacts to a click Tes is about to turn into
+// a window close (no middle-click paste, no double reaction).
 bool MiddleClickClose(POINT p) {
     HWND w = GetAncestor(WindowFromPoint(p), GA_ROOT);
     if (!w || !IsSnappable(w, g_cfg.excluded)) return false;
@@ -656,6 +752,9 @@ bool MiddleClickClose(POINT p) {
         // so the strip gets a fixed estimate scaled by the monitor's DPI: it covers the whole
         // strip of Edge, Firefox, Windows Terminal & co, with a few px into the toolbar at worst.
         band.bottom = v.top + MulDiv(42, (int)dpi, 96);
+        if (!PtInRect(&band, p)) return false;
+        QueueTabCheck(w, p);  // the verdict decides: a tab goes back to the app, bare strip closes
+        return true;          // the press is consumed until then, so the app cannot react first
     }
     if (!PtInRect(&band, p)) return false;
     PostMessageW(w, WM_CLOSE, 0, 0);

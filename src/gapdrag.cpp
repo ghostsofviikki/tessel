@@ -151,7 +151,7 @@ DWORD WINAPI MoverThread(LPVOID) {
 
 HHOOK s_hook;
 HWND s_msg;         // main thread's message-only window: the hook posts here and returns at once
-bool s_active, s_movePending, s_hoverPending, s_eatRightUp;
+bool s_active, s_movePending, s_hoverPending, s_eatRightUp, s_eatMiddleUp;
 Grab s_drag;        // while s_active
 GridInfo s_grid;    // s_drag.grid with the divider moved
 POINT s_offset;     // press point minus divider position, so the line doesn't jump to the pointer
@@ -526,8 +526,19 @@ void StopEdgeResize() {
 LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         auto* m = (MSLLHOOKSTRUCT*)lp;
-        // Middle-click on a title bar closes the window; the app never sees the press.
-        if (wp == WM_MBUTTONDOWN && g_cfg.middleClickClose > 0 && MiddleClickClose(m->pt)) return 1;
+        // Middle-click on a title bar closes the window; a middle-clicked tab closes just the tab.
+        // A custom strip's press is consumed until the tab check gives its verdict (see MiddleClickClose).
+        if (wp == WM_MBUTTONDOWN && g_cfg.middleClickClose > 0 && MiddleClickClose(m->pt)) {
+            s_eatMiddleUp = true;  // the release must not reach the app either - see below
+            return 1;
+        }
+        if (wp == WM_MBUTTONUP && s_eatMiddleUp) {
+            // The release of a press Tes consumed is swallowed as well: the app must only ever see
+            // the clean pair the worker redelivers - a stray real release desynchronises its button
+            // state machine, and Chromium then ignores the redelivered pair (the tab stays open).
+            s_eatMiddleUp = false;
+            return 1;
+        }
         if (s_active) {
             if (wp == WM_MOUSEMOVE) {
                 s_last = m->pt;
