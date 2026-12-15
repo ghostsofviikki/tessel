@@ -102,8 +102,11 @@ Middle-click a window's title bar to close it. A normal title bar is the strip b
 ## New windows
 
 When a window opens, Tes moves it into the grid about a quarter of a second later, after the app has placed it:
-- **The app's last zone:** if the app was last in a zone or combination on that monitor's current layout, the new window goes back there. Snapping with Win+Arrow and dragging a window into a zone with the mouse both count.
-- **Closest fit:** otherwise it goes to the zone or combination closest to the window's own size and position.
+- **The app's last zone:** if the app was last in a zone or combination on that monitor's current layout and that place is still empty, the new window goes back there. Snapping with Win+Arrow and dragging a window into a zone with the mouse both count.
+- **Empty zone:** otherwise it takes the empty zone or combination that fits its size best, so new windows spread over the free zones instead of landing on top of each other.
+- **No empty zone:** when every zone on the monitor already holds a window, the new window cascades over the combination it would have taken: the same size, stepped down-right by a title bar so the window underneath keeps its title bar visible, the new window in front.
+
+Only a window Tes could snap counts as taking up a zone. The desktop, the taskbar and other shell surfaces cover the whole monitor and would make every zone look taken, and tool windows, fixed-size popups and fullscreen games are not what the zones are for.
 
 Dialogs, maximized windows, tool windows and excluded apps are left alone, and each window is adjusted only once, so moving it afterwards sticks. Both behaviors can be turned off in Settings (`snap_new_windows`, `remember_app_zones`). The per-app history is kept in `%LOCALAPPDATA%\Tes\history.ini`.
 

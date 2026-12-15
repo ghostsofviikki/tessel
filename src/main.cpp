@@ -78,7 +78,8 @@ static const char* kDefaultIni =
     "alt_jump=1\r\n"
     "; When a layout changes (gap, sizes, rows/columns), move snapped windows into the new zones\r\n"
     "reflow_windows=1\r\n"
-    "; Move newly opened windows into the grid: the zone the app used last, otherwise the closest fit\r\n"
+    "; Move newly opened windows into the grid: the zone the app used last, otherwise the closest empty\r\n"
+    "; zone; when no zone is free, cascade over the zone it would have taken\r\n"
     "snap_new_windows=1\r\n"
     "remember_app_zones=1\r\n"
     "; While dragging a window, the right mouse button shows the zones; drop to snap\r\n"
@@ -341,6 +342,8 @@ void SetAdminMode(bool on) {
 struct SnappedWindow { HWND w; size_t mon; int combo; };  // mon / combo index into the layout before a reload
 static std::vector<SnappedWindow> CaptureSnapped();
 static void Reflow(const std::vector<SnappedWindow>& before, const std::vector<MonCtx>& oldMons);
+struct CascadeMetrics { int step, minW, minH; };  // how far a cascade window steps, and how small it may get
+static CascadeMetrics CascadeFor(HMONITOR h, const RECT& zone);
 
 void Reload() {
     GapDragReload();   // a display change can reorder or remove monitors: drop cached indices
@@ -934,11 +937,12 @@ static BOOL CALLBACK CollectOccProc(HWND w, LPARAM lp) {
     DWORD pid = 0;
     GetWindowThreadProcessId(w, &pid);
     if (pid == GetCurrentProcessId()) return TRUE;         // Tes's own windows
-    if (!IsWindowVisible(w) || IsIconic(w)) return TRUE;   // hidden or minimized: not occupying space
+    // Only a window Tes could snap takes up room. The desktop (Progman, WorkerW) and the taskbar
+    // cover the whole monitor: counting them would make every zone look taken and no new window
+    // would ever find an empty one. Tool windows, fixed-size popups and fullscreen games are not
+    // what the zones are for either. Hidden, minimized and cloaked windows are filtered out here too.
+    if (!IsSnappable(w, g_cfg.excluded, false, false, false)) return TRUE;
     if (MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) != d->mon) return TRUE;
-    BOOL cloaked = FALSE;
-    DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-    if (cloaked) return TRUE;                              // UWP suspended
     d->rects->push_back(VisualRect(w));
     return TRUE;
 }
@@ -986,13 +990,19 @@ static void HandleNewWindow(HWND w) {
             if (fit > best) { best = fit; target = k; }
         }
     }
-    // No empty combination anywhere: fall back to the one under the window (previous behaviour).
     if (target < 0) {
+        // No empty combination anywhere: the window cascades over the one it would have taken - the
+        // combination's size, stepped down-right by a title bar so the window underneath keeps its
+        // title bar visible, the new window in front.
         double iou = 0;
         target = MatchCombo(m->grid, r, &iou);
         if (iou < 0.05) target = ZoneComboAt(m->grid, POINT{ (r.left + r.right) / 2, (r.top + r.bottom) / 2 });
+        if (target < 0) return;
+        const Combo& c = m->grid.combos[target];
+        const CascadeMetrics cm = CascadeFor(m->h, c.actual);
+        PlaceWindow(w, CascadeRect(m->work, c.actual, 1, 0, cm.step, cm.minW, cm.minH));
+        return;
     }
-    if (target < 0) return;
     const Combo& c = m->grid.combos[target];
     PlaceWindow(w, c.actual);
     MarkSnapped(w, *m, c);
@@ -1145,6 +1155,17 @@ static RECT CascadeZone(size_t mon) {
     return best;
 }
 
+// A title bar plus a small margin: the step that keeps every title bar visible. The smallest
+// cascade window is 240x160 (at 100% scaling), or the zone itself when that is smaller.
+static CascadeMetrics CascadeFor(HMONITOR h, const RECT& zone) {
+    UINT dpiX = 96, dpiY = 96;
+    if (FAILED(GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) dpiX = 96;
+    const int dpi = (int)dpiX;
+    return CascadeMetrics{ (int)GetSystemMetricsForDpi(SM_CYCAPTION, (UINT)dpi) + MulDiv(4, dpi, 96),
+                           std::min((int)(zone.right - zone.left), MulDiv(240, dpi, 96)),
+                           std::min((int)(zone.bottom - zone.top), MulDiv(160, dpi, 96)) };
+}
+
 // Bring a window to the front of the normal z-order. A background process may not reorder another
 // process's window with HWND_TOP (the shell ignores the call and reports success), but the topmost
 // band is fair game, so the window is raised there and dropped out of it again straight away.
@@ -1161,13 +1182,7 @@ static void CascadeLeftovers(const std::vector<size_t>& ids, const std::vector<O
     if (ids.empty() || mon == SIZE_MAX) return;
     const RECT work = g_mons[mon].work;
     const RECT zone = CascadeZone(mon);
-    UINT dpiX = 96, dpiY = 96;
-    if (FAILED(GetDpiForMonitor(g_mons[mon].h, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) dpiX = 96;
-    const int dpi = (int)dpiX;
-    // A title bar plus a small margin: the step that keeps every title bar visible.
-    const int step = (int)GetSystemMetricsForDpi(SM_CYCAPTION, (UINT)dpi) + MulDiv(4, dpi, 96);
-    const int minW = std::min((int)(zone.right - zone.left), MulDiv(240, dpi, 96));
-    const int minH = std::min((int)(zone.bottom - zone.top), MulDiv(160, dpi, 96));
+    const CascadeMetrics cm = CascadeFor(g_mons[mon].h, zone);
     // wins[] comes from EnumWindows, so it is in z-order, front first. Place the back of the stack
     // first and raise each window as it goes and the stacking survives; the active window is placed
     // last, so it ends up in front.
@@ -1184,7 +1199,7 @@ static void CascadeLeftovers(const std::vector<size_t>& ids, const std::vector<O
     const int n = (int)order.size();
     for (int k = 0; k < n; ++k) {
         HWND w = wins[order[k]].w;
-        PlaceWindow(w, CascadeRect(work, zone, n, k, step, minW, minH));
+        PlaceWindow(w, CascadeRect(work, zone, n, k, cm.step, cm.minW, cm.minH));
         RaiseWindow(w);
     }
 }
