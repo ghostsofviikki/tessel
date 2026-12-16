@@ -12,6 +12,7 @@
 #include "snap.h"
 #include "store.h"
 #include "version.h"
+#include "winmove.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shellscalingapi.h>
@@ -99,6 +100,8 @@ static const char* kDefaultIni =
     "; its tab strip then keeps closing the tab you middle-click), 2 every window - on a browser tab\r\n"
     "; the tab closes instead of the window (Tes asks UI Automation where the click landed)\r\n"
     "middle_click_close=2\r\n"
+    "; Alt + press & drag on a window moves it; any mouse button can start the drag\r\n"
+    "alt_drag_move=1\r\n"
     "; Briefly highlight the target rectangle\r\n"
     "overlay=1\r\n"
     "overlay_ms=200\r\n"
@@ -175,6 +178,7 @@ static void LoadConfig() {
     c.snapArea = GetPrivateProfileIntW(L"tes", L"snap_area", 1, g_iniPath.c_str()) != 0;
     c.gapDrag = GetPrivateProfileIntW(L"tes", L"gap_drag", 1, g_iniPath.c_str()) != 0;
     c.middleClickClose = std::clamp((int)GetPrivateProfileIntW(L"tes", L"middle_click_close", 2, g_iniPath.c_str()), 0, 2);
+    c.altDragMove = GetPrivateProfileIntW(L"tes", L"alt_drag_move", 1, g_iniPath.c_str()) != 0;
     std::wstring edge = Lower(Trim(IniStr(L"edge_resize", L"")));
     if (edge.empty())  // older setting: zone_resize=0 meant free resizing
         edge = GetPrivateProfileIntW(L"tes", L"zone_resize", 1, g_iniPath.c_str()) ? L"snap" : L"off";
@@ -1531,6 +1535,14 @@ static LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
             }
         }
     }
+    // Esc ends an Alt + drag move and drops the window where it is. Checked before the Win+Arrow
+    // gate, so the gesture works even with snapping switched off.
+    if (code == HC_ACTION && WinMoveActive() && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) &&
+        ((KBDLLHOOKSTRUCT*)lp)->vkCode == VK_ESCAPE) {
+        WinMoveCancel();
+        return 1;
+    }
+
     if (code == HC_ACTION && g_cfg.enabled && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
         auto* k = (KBDLLHOOKSTRUCT*)lp;
         if (k->vkCode == VK_ESCAPE) {
@@ -1933,6 +1945,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, WinEventProc, 0, 0, flags);
     SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, WinEventProc, 0, 0, flags);
     SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, nullptr, WinEventProc, 0, 0, flags);
+    WinMoveInit(inst);
     GapDragInit(inst);
     DragSnapInit(inst, [](HWND w, const MonCtx& m, int combo) {
         if (combo < 0 || combo >= (int)m.grid.combos.size()) return;  // a stale target must never index past the end
@@ -1956,6 +1969,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         g_orgHookThread = nullptr;
     }
     GapDragShutdown();
+    WinMoveShutdown();
     if (mutex) CloseHandle(mutex);
     return 0;
 }

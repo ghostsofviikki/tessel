@@ -99,6 +99,12 @@ Hold **Shift** while dragging an edge to use the other of Snap and Lines for tha
 
 Middle-click a window's title bar to close it. A normal title bar is the strip between the top of the window and its client area. A browser draws its own title bar — the tab strip is client area — so the settings row **Middle-click title bar** decides what happens there: **Normal** only closes windows with a real title bar and a browser keeps closing just the tab you middle-click; **All** (the default) closes the window from anywhere on the strip too, except on a tab: Tes holds the press, asks Windows UI Automation where it landed, and sends the click back to the app when it was a browser or terminal tab, which then closes just that tab — any other spot on the strip closes the window (with no UI Automation answer, the click goes back to the app rather than risking the window); **Off** disables the gesture. Excluded apps, the desktop, the taskbar and windows at another elevation level are always left alone. In `tes.ini` the same three values are `middle_click_close=0`, `1` or `2`.
 
+## Moving a window with Alt+drag
+
+Hold **Alt** and drag anywhere on a window — title bar, body or border — and the window follows the pointer. Any mouse button can start the move (Alt + left, right or middle), so swapped mouse buttons behave the same. The window is not activated, so a background window can be repositioned without giving it focus. Press **Esc** to drop it where it is.
+
+Tes leaves its own windows, the desktop and taskbar, minimized or maximized windows, tool windows, fixed-size popups, fullscreen apps, excluded apps and windows at another elevation level alone. During a normal title-bar drag the right button still picks zones as before; and while another button is already held, Alt+press does nothing, so the gestures never fight. The ini key is `alt_drag_move` (Settings → Mouse: **Alt + drag moves any window**, on by default).
+
 ## New windows
 
 When a window opens, Tes moves it into the grid about a quarter of a second later, after the app has placed it:
@@ -158,7 +164,7 @@ Left-click the tray icon, or right-click it and choose **Settings**. The tray me
   - Win+Alt+Arrow jumps.
   - What happens at the left/right edge (monitor, wrap, stop) and at the top/bottom edge (monitor, maximize/minimize, nothing).
   - The largest combination.
-- **Mouse:** drag + right-click zone snapping, snap a dragged window on release (off by default), drag between windows to resize, how a snapped window's edge drag behaves, middle-click on a title bar (off, normal title bars only, or all windows — a middle-clicked tab closes just the tab), and the zone snapping reach.
+- **Mouse:** Alt + drag moves any window, drag + right-click zone snapping, snap a dragged window on release (off by default), drag between windows to resize, how a snapped window's edge drag behaves, middle-click on a title bar (off, normal title bars only, or all windows — a middle-clicked tab closes just the tab), and the zone snapping reach.
 
 The window follows the Windows light/dark theme. The tray icon is black on a light taskbar and white on a dark one.
 

@@ -32,6 +32,7 @@ struct Config {
     bool gapDrag = true;        // drag the gap between snapped windows to resize them
     int edgeResize = 1;         // dragging a snapped window's edge: 0 free, 1 snap to whole zones, 2 move the zone line
     int middleClickClose = 2;    // middle-click title bar closes: 0 off, 1 normal bars, 2 custom bars too (a tab closes just the tab)
+    bool altDragMove = true;     // Alt + press & drag on a window moves it, with any mouse button
 };
 
 extern HINSTANCE g_inst;

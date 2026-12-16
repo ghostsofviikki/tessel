@@ -2,6 +2,7 @@
 #include "app.h"
 #include "editor.h"
 #include "snap.h"
+#include "winmove.h"
 #include <dwmapi.h>
 #include <shellscalingapi.h>
 #include <climits>
@@ -526,6 +527,8 @@ void StopEdgeResize() {
 LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         auto* m = (MSLLHOOKSTRUCT*)lp;
+        // Alt + press & drag on a window moves it, with whichever button starts the drag.
+        if (WinMoveMouse(wp, m->pt)) return 1;
         // Middle-click on a title bar closes the window; a middle-clicked tab closes just the tab.
         // A custom strip's press is consumed until the tab check gives its verdict (see MiddleClickClose).
         if (wp == WM_MBUTTONDOWN && g_cfg.middleClickClose > 0 && MiddleClickClose(m->pt)) {

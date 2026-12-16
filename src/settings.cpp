@@ -22,7 +22,7 @@ enum Id {
     ID_CUSTOM = 200,       // + custom layout index
     ID_TEMPLATE = 500,     // + template index
     ID_EDIT = 700, ID_NEW, ID_SHOW, ID_COLOR,
-    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC, ID_T_SNAPRELEASE, ID_T_ADMIN,
+    ID_T_ENABLED = 720, ID_T_AUTOSTART, ID_T_HIGHLIGHT, ID_T_REFLOW, ID_T_ALTJUMP, ID_T_NEWWIN, ID_T_LASTZONE, ID_T_DRAG, ID_T_GAP, ID_T_AREA, ID_AREA_DEC, ID_AREA_INC, ID_T_SNAPRELEASE, ID_T_ADMIN, ID_T_ALTDRAW,
     ID_SEG_EDGE = 800,     // + option (groups of 10)
     ID_SEG_UP = 810, ID_SEG_DOWN = 820, ID_SEG_SPAN = 830, ID_SEG_EDGES = 840, ID_SEG_MIDDLE = 850,
     ID_LINK_INI = 900, ID_LINK_FOLDER,
@@ -46,7 +46,7 @@ const Palette kDark{ RGB(32, 32, 32), RGB(44, 44, 44), RGB(255, 255, 255), RGB(1
 const Palette kLight{ RGB(243, 243, 243), RGB(255, 255, 255), RGB(27, 27, 27), RGB(96, 96, 96), RGB(225, 225, 225),
                       RGB(240, 240, 240), RGB(226, 226, 226), RGB(232, 232, 232), RGB(0, 103, 192), RGB(255, 255, 255) };
 
-constexpr int kW = 1000, kH = 796;  // client size in 96-dpi units
+constexpr int kW = 1000, kH = 828;  // client size in 96-dpi units
 
 HWND s_wnd;
 double s_scale = 1;
@@ -196,6 +196,7 @@ std::vector<Widget> Build() {
         g_cfg.edgeV == L"monitor" ? 0 : g_cfg.downAtBottom == L"minimize" ? 1 : 2);
     seg(L"Largest combination", ID_SEG_SPAN, { L"2 × 2", L"3 wide" }, g_cfg.maxSpan >= 3 ? 1 : 0);
     section(L"Mouse");
+    toggle(L"Alt + drag moves any window", ID_T_ALTDRAW, g_cfg.altDragMove);
     toggle(L"Drag + right-click snaps to zones", ID_T_DRAG, g_cfg.dragSnap);
     toggle(L"Snap a dragged window on release", ID_T_SNAPRELEASE, g_cfg.snapOnRelease);
     toggle(L"Drag between windows to resize", ID_T_GAP, g_cfg.gapDrag);
@@ -399,6 +400,7 @@ void Click(int id) {
     else if (id == ID_T_ENABLED) SetSetting(L"enabled", g_cfg.enabled ? L"0" : L"1");
     else if (id == ID_T_AUTOSTART) SetAutostart(!AutostartEnabled());
     else if (id == ID_T_ADMIN) SetAdminMode(!IsSelfElevated());
+    else if (id == ID_T_ALTDRAW) SetSetting(L"alt_drag_move", g_cfg.altDragMove ? L"0" : L"1");
     else if (id == ID_T_HIGHLIGHT) SetSetting(L"overlay", g_cfg.overlay ? L"0" : L"1");
     else if (id == ID_T_REFLOW) SetSetting(L"reflow_windows", g_cfg.reflow ? L"0" : L"1");
     else if (id == ID_T_ALTJUMP) SetSetting(L"alt_jump", g_cfg.altJump ? L"0" : L"1");
