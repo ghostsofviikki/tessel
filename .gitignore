@@ -6,3 +6,5 @@ installer/dist/
 /nul
 # junk recreated by tools run from this folder (PowerShell profile data, IE cache)
 AppData/
+# VS telemetry/analysis junk recreated next to the sources
+Microsoft/

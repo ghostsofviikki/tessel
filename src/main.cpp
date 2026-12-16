@@ -962,7 +962,7 @@ static void HandleNewWindow(HWND w) {
     if (IsZoomed(w) || GetWindow(w, GW_OWNER) || !IsSnappable(w, g_cfg.excluded)) return;
 
     MonCtx* m = CtxForWindow(w);
-    if (!m || CurrentCombo(w, *m) >= 0) return;  // no layout here, or already in a zone
+    if (!m) return;  // no layout on this monitor
 
     // Where the other windows on this monitor are, so the new one lands in a free combination.
     std::vector<RECT> occupied;
@@ -973,6 +973,19 @@ static void HandleNewWindow(HWND w) {
     };
 
     RECT r = VisualRect(w);
+    // A window that already sits in a zone nothing else is in stays there: the app reopened it
+    // where it was, or Windows Snap put it there. Apps that open their next window cascaded from
+    // the last one (most of them do, a title bar down and to the right) land on the zone their
+    // other window is in, and a window that only lines up with a zone because it is sitting on
+    // top of another window is not in a zone: it has to take an empty one like any other.
+    const int cur = CurrentCombo(w, *m);
+    if (cur >= 0 && isFree(m->grid.combos[cur].actual)) {
+        const Combo& c = m->grid.combos[cur];
+        if (!EqualRect(&r, &c.actual)) PlaceWindow(w, c.actual);  // opened a title bar off the zone
+        MarkSnapped(w, *m, c);
+        return;
+    }
+
     int target = -1;
     // The app's remembered zone, when it is on this monitor and still empty.
     if (g_cfg.rememberZones) {

@@ -106,6 +106,8 @@ When a window opens, Tes moves it into the grid about a quarter of a second late
 - **Empty zone:** otherwise it takes the empty zone or combination that fits its size best, so new windows spread over the free zones instead of landing on top of each other.
 - **No empty zone:** when every zone on the monitor already holds a window, the new window cascades over the combination it would have taken: the same size, stepped down-right by a title bar so the window underneath keeps its title bar visible, the new window in front.
 
+A window that already sits in a zone of its own stays where the app put it (or goes back into the zone exactly, if it opened a title bar off it). Most apps open their next window cascaded down-right from the last one, which lands it on the zone that window is in: sitting on top of another window is not being in a zone, so the new window takes an empty zone instead of cascading there.
+
 Only a window Tes could snap counts as taking up a zone. The desktop, the taskbar and other shell surfaces cover the whole monitor and would make every zone look taken, and tool windows, fixed-size popups and fullscreen games are not what the zones are for.
 
 Dialogs, maximized windows, tool windows and excluded apps are left alone, and each window is adjusted only once, so moving it afterwards sticks. Both behaviors can be turned off in Settings (`snap_new_windows`, `remember_app_zones`). The per-app history is kept in `%LOCALAPPDATA%\Tes\history.ini`.
