@@ -22,8 +22,10 @@ static int g_fail = 0, g_pass = 0;
 Config g_cfg;  // defined here instead of main.cpp
 
 // Recorded drag-snap interactions.
-static int g_snapStart = 0, g_snapCancel = 0, g_snapEndHooked = 0;
+static int g_snapStart = 0, g_snapCancel = 0, g_snapEnd = 0, g_snapPost = 0;
+static bool g_snapWants = false;   // what the next drop decides: snap, or a plain drop
 static HWND g_lastEndWnd = nullptr;
+static RECT g_rectAtPost{};        // the window rect at the moment the snap was posted
 static std::vector<std::wstring> g_lastExcluded;  // what IsSnappable was called with
 
 bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool, bool, bool) {
@@ -37,7 +39,19 @@ bool IsSnappable(HWND w, const std::vector<std::wstring>& excluded, bool, bool, 
 }
 void DragSnapStart(HWND) { ++g_snapStart; }
 void DragSnapCancel() { ++g_snapCancel; }
-void DragSnapEndHooked(HWND w) { ++g_snapEndHooked; g_lastEndWnd = w; }
+bool DragSnapEndSplit(HWND w, POINT, size_t& mon, int& combo) {
+    ++g_snapEnd;
+    g_lastEndWnd = w;
+    mon = 0;
+    combo = 0;
+    return g_snapWants;
+}
+void DragSnapPostPlace(HWND w, size_t, int) {
+    ++g_snapPost;
+    // Called by the mover thread after it has landed the final position: record where the
+    // window is at that moment, so the test can check the snap was the last word.
+    GetWindowRect(w, &g_rectAtPost);
+}
 
 // --- helpers ------------------------------------------------------------------------
 
@@ -61,7 +75,8 @@ static RECT Rect(HWND w) {
 }
 
 static void Reset() {
-    g_snapStart = g_snapCancel = g_snapEndHooked = 0;
+    g_snapStart = g_snapCancel = g_snapEnd = g_snapPost = 0;
+    g_snapWants = false;
     g_lastEndWnd = nullptr;
     WinMoveTestKeys(0, 0, 0, 0);  // no keys/buttons held, nothing injected beyond that
     WinMoveTestReset();           // no move left armed / no swallowed release from the last test
@@ -107,7 +122,7 @@ static void TestAltPressStarts() {
     CHECK(WinMoveActive());
     CHECK(WinMoveStartVk() == VK_LBUTTON);
     CHECK(g_snapStart == 1);
-    CHECK(g_snapCancel == 0 && g_snapEndHooked == 0);
+    CHECK(g_snapCancel == 0 && g_snapEnd == 0);
 }
 
 // Moving tracks the pointer 1:1 with the grab offset preserved, and the move is NOT consumed
@@ -137,12 +152,13 @@ static void TestOtherButtonSwallowed() {
     CHECK(WinMoveActive());
     CHECK(WinMoveMouse(WM_RBUTTONUP, { 320, 260 }) == 1);    // swallowed too
     CHECK(WinMoveActive());
-    CHECK(g_snapEndHooked == 0);
+    CHECK(g_snapEnd == 0);
     // The starting button's release ends it: final position applied, snap unwound.
     CHECK(WinMoveMouse(WM_LBUTTONUP, { 500, 400 }) == 1);
     CHECK(!WinMoveActive());
-    CHECK(g_snapEndHooked == 1 && g_lastEndWnd == g_wnd);
+    CHECK(g_snapEnd == 1 && g_lastEndWnd == g_wnd);
     CHECK(g_snapCancel == 0);  // a normal drop snaps, it is not cancelled
+    WinMoveTestFlush();        // the drop lands on the mover thread
     RECT r = Rect(g_wnd);
     CHECK(r.left == 400 && r.top == 350);  // (500,400) - grab(100,50)
 }
@@ -160,7 +176,7 @@ static void TestRightButtonStarts() {
     CHECK(WinMoveActive());
     CHECK(WinMoveMouse(WM_RBUTTONUP, { 400, 300 }) == 1);    // ends it
     CHECK(!WinMoveActive());
-    CHECK(g_snapEndHooked == 1);
+    CHECK(g_snapEnd == 1);
 }
 
 // Middle button can start a move too.
@@ -171,7 +187,7 @@ static void TestMiddleButton() {
     CHECK(WinMoveStartVk() == VK_MBUTTON);
     CHECK(WinMoveMouse(WM_MBUTTONUP, { 400, 300 }) == 1);
     CHECK(!WinMoveActive());
-    CHECK(g_snapEndHooked == 1);
+    CHECK(g_snapEnd == 1);
 }
 
 // Another button already held when Alt+press arrives: not ours (native move/resize loop or
@@ -196,7 +212,7 @@ static void TestEscCancel() {
     WinMoveCancel();
     CHECK(!WinMoveActive());
     CHECK(g_snapCancel == 1);
-    CHECK(g_snapEndHooked == 1);
+    CHECK(g_snapEnd == 1);
     // The swallowed release: consumed once, then the flag clears.
     CHECK(WinMoveMouse(WM_LBUTTONUP, { 300, 250 }) == 1);
     CHECK(WinMoveMouse(WM_LBUTTONUP, { 300, 250 }) == 0);
@@ -219,10 +235,10 @@ static void TestStuckMoveHeals() {
     CHECK(WinMoveActive());                      // fresh move armed from this press
     CHECK(g_snapCancel == 1);                    // stale one cancelled, not snapped
     CHECK(g_snapStart == 2);                     // and a fresh drag-snap started
-    CHECK(g_snapEndHooked == 0);
+    CHECK(g_snapEnd == 0);
     CHECK(WinMoveMouse(WM_LBUTTONUP, { 400, 300 }) == 1);
     CHECK(!WinMoveActive());
-    CHECK(g_snapEndHooked == 1 && g_snapCancel == 1);
+    CHECK(g_snapEnd == 1 && g_snapCancel == 1);
 }
 
 // The window dying mid-move unwinds drag-snap with a cancel instead of leaving it armed.
@@ -239,7 +255,7 @@ static void TestWindowDies() {
     CHECK(WinMoveMouse(WM_MOUSEMOVE, pt) == 0);
     CHECK(!WinMoveActive());
     CHECK(g_snapCancel == 1);
-    CHECK(g_snapEndHooked == 1);
+    CHECK(g_snapEnd == 1);
     MakeWindow();  // rebuild the window: the tests after this one move a real window again
 }
 
@@ -283,6 +299,40 @@ static void TestPassThrough() {
     WinMoveCancel();
 }
 
+// The snap placement is posted only after the final position has landed: the snap must be the
+// last word on where the window goes. Posting it straight from the hook let a move that was
+// still in flight land after the snap and push the window back out to the drop point, which
+// left a snapped window floating. A move stored right before the release makes that race real.
+static void TestSnapPostedAfterFinalPosition() {
+    Reset();
+    g_snapWants = true;  // the drop decides to snap
+    WinMoveTestKeys(1, 1, 0, 0);
+    CHECK(WinMoveMouse(WM_LBUTTONDOWN, { 300, 250 }) == 1);
+    CHECK(WinMoveMouse(WM_MOUSEMOVE, { 650, 480 }) == 0);  // in flight when the drop arrives
+    CHECK(WinMoveMouse(WM_LBUTTONUP, { 700, 500 }) == 1);
+    CHECK(g_snapEnd == 1);
+    WinMoveTestFlush();  // let the mover thread land the position and post the snap
+    CHECK(g_snapPost == 1);
+    // At the moment the snap was posted the window was already at the drop position.
+    CHECK(g_rectAtPost.left == 600 && g_rectAtPost.top == 450);  // (700,500) - grab(100,50)
+    RECT r = Rect(g_wnd);
+    CHECK(r.left == 600 && r.top == 450);  // and the stale move did not land after it
+    g_snapWants = false;
+}
+
+// A plain drop (no snap) still lands the window where the pointer let go.
+static void TestPlainDropLands() {
+    Reset();
+    WinMoveTestKeys(1, 1, 0, 0);
+    CHECK(WinMoveMouse(WM_LBUTTONDOWN, { 300, 250 }) == 1);
+    CHECK(WinMoveMouse(WM_MOUSEMOVE, { 500, 400 }) == 0);
+    CHECK(WinMoveMouse(WM_LBUTTONUP, { 520, 420 }) == 1);
+    CHECK(g_snapEnd == 1 && g_snapPost == 0);
+    WinMoveTestFlush();
+    RECT r = Rect(g_wnd);
+    CHECK(r.left == 420 && r.top == 370);  // (520,420) - grab(100,50)
+}
+
 int main() {
     MakeWindow();
     TestNoAlt();
@@ -298,6 +348,8 @@ int main() {
     TestDisabled();
     TestExcluded();
     TestPassThrough();
+    TestSnapPostedAfterFinalPosition();
+    TestPlainDropLands();
     if (g_wnd) DestroyWindow(g_wnd);
     printf("winmove_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

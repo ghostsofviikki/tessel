@@ -2,7 +2,6 @@
 #include "app.h"
 #include "dragsnap.h"
 #include "snap.h"
-#include <mmsystem.h>
 
 namespace {
 
@@ -12,14 +11,31 @@ POINT s_grab{};  // offset from the window's top-left corner to the press point
 bool s_eatUp;    // cancel swallowed the press; the release must not reach the app either
 
 // Latest-wins mover (mirrors the gapdrag overlay thread): the mouse hook only stores the
-// pointer and signals; the worker thread applies just the most recent position, so a slow
-// target app never builds a backlog of one posted position per raw input sample. All
-// unwinding stays on the hook thread; the worker never touches the drag-snap state.
-HANDLE s_moveEv = nullptr;     // auto-reset event: signalled for every stored move
+// pointer and signals; the worker thread applies just the most recent position, and it applies
+// it synchronously, so the target has really moved before the worker looks at the next point.
+// A slow target can therefore never build up a queue of pending positions: the window is
+// always at the newest point the target could take. All unwinding stays on the hook thread;
+// the worker never touches the drag-snap state.
+HANDLE s_moveEv = nullptr;     // auto-reset event: signalled for every stored move and drop
 HANDLE s_worker = nullptr;     // the mover thread, created on the first move; null = apply inline
 volatile LONG64 s_lastPt = 0;  // packed cursor point: x in the low dword, y in the high
 volatile LONG s_seq = 0;       // bumped for every stored move ...
 volatile LONG s_done = 0;      // ... and mirrored by the worker once that move is applied
+
+// The end of a drag: the final position, and the snap the drop decided. The hook queues it
+// and the worker lands the position first and then posts the snap placement - in that order,
+// so a move still in flight can never land after the snap and push the window back out of its
+// zone (which left a snapped window floating at the drop point).
+struct Drop {
+    SLIST_ENTRY link;   // first member: the slist entry is the drop
+    HWND w;
+    int x, y;           // final top-left corner, grab offset already applied
+    size_t mon;
+    int combo;
+    bool snap;
+};
+SLIST_HEADER s_drops;
+volatile LONG s_dropsPending = 0;  // queued or being processed; Drain waits for it to reach 0
 
 // Sandbox-test seams: tests inject virtual key states instead of reading the hardware (see
 // WinMoveTestKeys in winmove.h). -1 means "read the real key state"; the app never injects.
@@ -54,25 +70,26 @@ void Stop() {
     s_win = nullptr;
 }
 
-// Land the drag-snap state for w and drop the move state. cancel: the drop never happens (the
-// window died or Esc was pressed), so the zone display clears where the window is.
-void Unwind(HWND w, bool cancel) {
+// The drop never happens (the window died or Esc was pressed): the zone display clears where
+// the window is and nothing snaps.
+void UnwindCancelled(HWND w) {
     Stop();
-    if (cancel) DragSnapCancel();
-    DragSnapEndHooked(w);
+    DragSnapCancel();
+    size_t mon = 0;
+    int combo = -1;
+    DragSnapEndSplit(w, POINT{}, mon, combo);  // cancelled: never snaps, only ends the drag state
 }
 
 void Apply(POINT pt) {
     if (!s_win) return;
     // ASYNC so a busy app never holds up the mouse hook; NOACTIVATE so a background window can
-    // be moved without taking focus. The caller has verified the window is alive.
+    // be moved without taking focus. The caller has verified the window is alive. (Only the
+    // no-worker fallback gets here: the mover thread applies its moves synchronously.)
     SetWindowPos(s_win, nullptr, pt.x - s_grab.x, pt.y - s_grab.y, 0, 0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 }
 
-// Same, but for a window already detached from the move state: EndMove stops the move before
-// its final placement (a paced worker mid-sleep must not apply after the drop), and
-// Apply reads s_win, which is gone by then.
+// Same, but for a window already detached from the move state (the no-worker fallback).
 void ApplyTo(HWND w, POINT pt) {
     SetWindowPos(w, nullptr, pt.x - s_grab.x, pt.y - s_grab.y, 0, 0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
@@ -84,29 +101,21 @@ POINT Unpack(LONG64 v) { POINT pt; pt.x = (LONG)(DWORD)v; pt.y = (LONG)(v >> 32)
 // Worker-side placement. Death is noticed by the hook thread (which owns the unwind), never
 // here: a move stored for a window that has since died simply finds s_win gone or the HWND dead.
 //
-// Pacing is what makes the drag feel 1:1 AND keeps the rest of the desktop smooth. A gaming
-// mouse produces 500-1000 raw samples per second; applying every one floods the target's
-// message queue (a busy app drains it slower than it fills, so the window trails the cursor,
-// then jumps to catch up) and marks the window dirty hundreds of times per second, which
-// stutters DWM and every other app on the screen. The worker therefore lands at most one
-// position per kApplyMs - latest wins, points stored in between are simply superseded - far
-// above anything visibly redrawable, yet the target's queue stays shallow and the compositor's
-// load stays normal. (An earlier version sent the target WM_SYNCPAINT after every move, the
-// AltDrag backpressure trick - but that cross-process send hammers the target thread and the
-// kernel at the raw mouse rate and stuttered every app on the PC.)
-constexpr ULONGLONG kApplyMs = 4;  // at most ~250 positions per second
-
+// Synchronous on purpose: the worker waits until the target has moved the window before it
+// looks at the next point. That is what makes the drag track the pointer with no delay at all -
+// the target's queue never holds more than the move being applied, and the window is always at
+// the newest position the target could take. (An async post, or a fixed pace, queues one
+// request per point behind whatever else the app is doing, so a busy app trails the cursor by
+// the backlog and then jumps to catch up.) The hook never waits on this: the worker is a
+// thread of its own, so a slow target stalls nothing but the next position.
 void ApplyPt(POINT pt) {
     HWND w = s_win;
     if (!w || !IsWindow(w)) return;
-    // ASYNC: this must never wait on the target's message pump - the target is always another
-    // process (Tes's own windows are excluded), and a busy one would stall the worker.
     SetWindowPos(w, nullptr, pt.x - s_grab.x, pt.y - s_grab.y, 0, 0,
-        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 DWORD WINAPI WorkerThread(LPVOID) {
-    ULONGLONG lastApply = 0;  // when the previous position landed (0 = none yet)
     LONG lastDone = 0;
     for (;;) {
         WaitForSingleObject(s_moveEv, INFINITE);
@@ -114,31 +123,35 @@ DWORD WINAPI WorkerThread(LPVOID) {
         // loop runs again with the newer point (the event is still signalled), so the newest
         // position always lands last.
         LONG seq = InterlockedCompareExchange(&s_seq, 0, 0);
-        // Pacing: never land faster than kApplyMs apart. Wait out the remainder, then re-read -
-        // a point stored during the wait is picked up by this very pass, so nothing queues up.
-        if (lastApply) {
-            ULONGLONG age = GetTickCount64() - lastApply;
-            if (age < kApplyMs) {
-                Sleep((DWORD)(kApplyMs - age));
-                seq = InterlockedCompareExchange(&s_seq, 0, 0);
-            }
-        }
         if (seq != lastDone) {  // a wake with nothing new since the last apply changes nothing
             ApplyPt(Unpack(s_lastPt));
-            lastApply = GetTickCount64();
             lastDone = seq;
             InterlockedExchange(&s_done, seq);
+        }
+        // Drops come after the moves: the final position of the drag is on the window before
+        // the snap placement is posted (see Drop).
+        for (;;) {
+            auto* e = InterlockedPopEntrySList(&s_drops);
+            if (!e) break;
+            Drop* d = reinterpret_cast<Drop*>(e);
+            Drop drop = *d;
+            delete d;
+            if (IsWindow(drop.w))
+                SetWindowPos(drop.w, nullptr, drop.x, drop.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (drop.snap) DragSnapPostPlace(drop.w, drop.mon, drop.combo);
+            InterlockedDecrement(&s_dropsPending);
         }
     }
 }
 
-// Hook thread: wait until the worker has applied everything it was handed, so the final
-// position (or the unwind) always lands after the worker's last move. Bounded: a wedged
-// worker must never freeze the mouse hook.
+// Hook thread: wait until the worker has applied everything it was handed (stored moves and
+// queued drops), so the move state can be dropped without a late placement landing after it.
+// Bounded: a wedged worker must never freeze the mouse hook.
 void Drain() {
     if (!s_worker) return;
     const ULONGLONG t0 = GetTickCount64();
-    while (InterlockedCompareExchange(&s_done, 0, 0) != InterlockedCompareExchange(&s_seq, 0, 0)) {
+    while (InterlockedCompareExchange(&s_done, 0, 0) != InterlockedCompareExchange(&s_seq, 0, 0) ||
+           InterlockedCompareExchange(&s_dropsPending, 0, 0) != 0) {
         if (GetTickCount64() - t0 > 100) break;
         Sleep(0);
     }
@@ -148,12 +161,9 @@ void EnsureWorker() {
     if (s_worker) return;
     s_moveEv = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!s_moveEv) return;  // no event: the inline-apply path stays in charge
+    InitializeSListHead(&s_drops);
     s_worker = CreateThread(nullptr, 0, WorkerThread, nullptr, 0, nullptr);
-    if (!s_worker) { CloseHandle(s_moveEv); s_moveEv = nullptr; return; }
-    // The pacing sleeps must be truthful: the default system timer tick is ~15.6ms, so Sleep(4)
-    // would stretch to ~16ms and the window would visibly trail the cursor. Raising the timer
-    // resolution to 1ms for the session is the standard trade for pointer-driven utilities.
-    timeBeginPeriod(1);
+    if (!s_worker) { CloseHandle(s_moveEv); s_moveEv = nullptr; }
 }
 
 // Is a button held down, other than the one just pressed (it is down by definition)?
@@ -178,37 +188,54 @@ int Arm(UINT vk, POINT pt) {
     RECT r;
     GetWindowRect(w, &r);
     s_grab = { pt.x - r.left, pt.y - r.top };
-    // The zones work during the move too: the other button (VK_RBUTTON) toggles the zone display
-    // exactly like in a normal title-bar drag, and the drop snaps — drag-snap only ever arms on
-    // the MOVESIZE event, which a SetWindowPos move never raises, so arm it here.
+    // The zones work during the move too: the other button toggles the zone display exactly
+    // like in a normal title-bar drag, and the drop snaps — drag-snap only ever arms on the
+    // MOVESIZE event, which a SetWindowPos move never raises, so arm it here.
     DragSnapStart(s_win);
     EnsureWorker();  // first move of the session: start the latest-wins mover thread
     return 1;  // the press is consumed: no native move loop starts and the app never sees it
 }
 
-// The move ends: the window lands where the pointer is, then drag-snap takes over the drop —
-// snapping into the zone the right button picked (or the snap-on-release zone), and clearing
-// the zone display. Stop() afterwards drops the move state. Reached only from the release of
-// the button that started the drag; other releases are swallowed instead (see WinMoveMouse).
+// The move ends: the window lands where the pointer is, and drag-snap decides the drop —
+// snapping into the zone the right button picked (or the snap-on-release zone) and clearing
+// the zone display. Reached only from the release of the button that started the drag; other
+// releases are swallowed instead (see WinMoveMouse).
 void EndMove(POINT pt) {
     if (!s_win) return;
     HWND w = s_win;
-    Stop();   // the worker must not apply anything more: a paced sleep it is still in could
-              // land an older point AFTER this final position and undo the drop
-    Drain();  // the worker's last move lands before this final position, never after it
+    Stop();  // the worker must not apply anything more to this window
     if (!IsWindow(w)) {
         // The window died mid-move: unwound here because no further event is guaranteed to
         // arrive — without this, drag-snap stays armed and its hook swallows every right-button
         // click on the desktop until the next gesture. Cancelled, not snapped.
-        Unwind(w, true);
+        UnwindCancelled(w);
         return;
     }
-    ApplyTo(w, pt);  // the final position under the pointer
-    // The drag-snap state must be unwound either way, or its mouse hook stays armed forever and
-    // swallows every right-button click on the desktop. End goes through DragSnapEndHooked:
-    // this runs inside the mouse hook, so a snap placement is posted to the message loop
-    // instead of executed here.
-    Unwind(w, false);
+    // The drop decision and the end of the drag-snap state (its mouse hook must not stay
+    // armed: it would swallow every right-button click on the desktop). pt is the release
+    // point: inside this hook GetCursorPos still reports the previous sample.
+    size_t mon = 0;
+    int combo = -1;
+    bool snap = DragSnapEndSplit(w, pt, mon, combo);
+    if (s_worker) {
+        // The final position and the snap both go through the mover thread: it lands the
+        // position first, synchronously, and only then posts the snap placement. Posting the
+        // snap from here (inside the hook) let a move that was still in flight land after it
+        // and push the snapped window back out to the drop point - left floating.
+        auto* d = new Drop{};
+        d->w = w;
+        d->x = pt.x - s_grab.x;
+        d->y = pt.y - s_grab.y;
+        d->mon = mon;
+        d->combo = combo;
+        d->snap = snap;
+        InterlockedIncrement(&s_dropsPending);
+        InterlockedPushEntrySList(&s_drops, &d->link);
+        SetEvent(s_moveEv);
+    } else {
+        ApplyTo(w, pt);  // no mover thread: land the position inline, then the snap
+        if (snap) DragSnapPostPlace(w, mon, combo);
+    }
 }
 
 }  // namespace
@@ -224,20 +251,36 @@ void WinMoveTestTarget(HWND w, const std::vector<std::wstring>* excluded) {
 }
 
 void WinMoveTestReset() {
-    Drain();  // any move a previous test left pending is applied before the state drops
+    WinMoveTestFlush();  // any move a previous test left pending is applied before the state drops
     s_win = nullptr;
     s_startVk = 0;
     s_eatUp = false;
 }
 
-void WinMoveTestFlush() { Drain(); }  // tests: wait until the worker has applied the stored move
+void WinMoveTestFlush() {
+    // Tests: wait until the mover thread has applied every stored move and queued drop. The
+    // test's target window lives on this thread, so messages are pumped while waiting - the
+    // worker's synchronous SetWindowPos needs this thread to process it.
+    const ULONGLONG t0 = GetTickCount64();
+    for (;;) {
+        bool idle = InterlockedCompareExchange(&s_done, 0, 0) == InterlockedCompareExchange(&s_seq, 0, 0) &&
+                    InterlockedCompareExchange(&s_dropsPending, 0, 0) == 0;
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        if (idle || GetTickCount64() - t0 > 2000) break;
+        Sleep(0);
+    }
+}
 
 void WinMoveCancel() {
     if (!s_win) return;
     HWND w = s_win;
-    Stop();   // before the drain: a paced worker mid-sleep must not apply after the drop
+    Stop();   // the worker must not apply anything more to this window
     Drain();  // pending moves land first: Esc drops the window exactly where the worker left it
-    Unwind(w, true);  // Esc: drop where it is — the zone display clears and no snap happens
+    UnwindCancelled(w);  // Esc: drop where it is — the zone display clears and no snap happens
     s_eatUp = true;   // Esc arrives inside the keyboard hook: the release must not block it either
 }
 
@@ -249,13 +292,10 @@ int WinMoveMouse(WPARAM wp, POINT pt) {
             // physical cursor would freeze in place. Latest wins: the point is stored and the
             // worker thread applies it, so the hook never queues one position per raw sample and
             // a slow target only ever sees the newest point — the window chases the pointer 1:1
-            // instead of trailing a backlog. (SWP_ASYNCWINDOWPOS never waits for the target:
-            // it is always another process — Tes's own windows are excluded.)
+            // instead of trailing a backlog.
             if (!IsWindow(s_win)) {
-                // Died mid-move: unwind here, and drain first so the worker is idle before the
-                // move state drops (no further event is guaranteed to arrive).
-                Drain();
-                Unwind(s_win, true);
+                // Died mid-move: unwind here (no further event is guaranteed to arrive).
+                UnwindCancelled(s_win);
                 return 0;
             }
             if (s_worker) {
@@ -289,10 +329,9 @@ int WinMoveMouse(WPARAM wp, POINT pt) {
             // release never reached the hook (dropped event): the move is stuck with a button
             // nobody holds. Heal it without a snap (the gesture starts over) and arm a fresh move
             // from this press, so one lost release can never freeze Alt+drag for the session.
-            // No DragSnapEndHooked here: the fresh Arm below re-arms drag-snap through
-            // DragSnapStart, which stops and hides the stale drag first — a deferred end would
-            // only post a drop that the fresh start supersedes anyway.
-            Stop();   // before the drain: a paced worker mid-sleep must not apply after Stop
+            // No drag-snap end here: the fresh Arm below re-arms drag-snap through
+            // DragSnapStart, which stops and hides the stale drag first.
+            Stop();   // the worker must not apply anything more to this window
             Drain();  // pending moves land before the fresh grab offset is computed
             DragSnapCancel();
             return Arm(pressVk, pt);

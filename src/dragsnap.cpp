@@ -151,22 +151,43 @@ void Update(POINT p) {
         InvalidateRect(s_overlay, &r, FALSE);
     }
 }
+// Which press toggles the zone display during this drag. In a normal drag that is the right
+// button, as always. In an Alt+drag the drag button can be any of the three, so the OTHER
+// button toggles - the one not held down to drag. For a left-button drag that is the right
+// button (as before); for a right-button drag (swapped mouse buttons) it is the left button,
+// which used to do nothing at all, so those drags could never pick a zone.
+bool TogglePress(WPARAM wp) {
+    if (!WinMoveActive()) return wp == WM_RBUTTONDOWN;  // a native drag: the right button
+    UINT start = WinMoveStartVk();
+    if (wp == WM_RBUTTONDOWN) return start != VK_RBUTTON;
+    if (wp == WM_LBUTTONDOWN) return start == VK_RBUTTON;
+    return false;
+}
+bool ToggleRelease(WPARAM wp) {
+    if (!WinMoveActive()) return wp == WM_RBUTTONUP;
+    UINT start = WinMoveStartVk();
+    if (wp == WM_RBUTTONUP) return start != VK_RBUTTON;
+    if (wp == WM_LBUTTONUP) return start == VK_RBUTTON;
+    return false;
+}
+
 LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && s_drag) {
         auto* m = (MSLLHOOKSTRUCT*)lp;
-        if (wp == WM_RBUTTONDOWN) {
-            // The right button is ours during a drag; the app and the move loop never see it.
+        if (TogglePress(wp)) {
+            // The toggle button is ours during a drag; the app and the move loop never see it.
             s_usedZones = true;
             s_zones = !s_zones;
             if (s_zones) Update(m->pt);
             else Hide();
             return 1;
         }
-        if (wp == WM_RBUTTONUP) {
-            // An Alt+drag started with the right button needs this release: WinMoveMouse ends
-            // the move on it and the drop snaps. Pass it on; for every other drag the release
-            // stays swallowed — the app and the move loop never see a stray right-button up.
-            if (WinMoveActive() && WinMoveStartVk() == VK_RBUTTON) return CallNextHookEx(s_mouse, code, wp, lp);
+        if (ToggleRelease(wp)) {
+            // An Alt+drag started with the button that just came up needs this release:
+            // WinMoveMouse ends the move on it and the drop snaps. Pass it on; otherwise the
+            // release stays swallowed — the app and the move loop never see a stray button up.
+            if (WinMoveActive() && WinMoveStartVk() == (UINT)(wp == WM_RBUTTONUP ? VK_RBUTTON : VK_LBUTTON))
+                return CallNextHookEx(s_mouse, code, wp, lp);
             return 1;
         }
         if (wp == WM_MOUSEMOVE && s_zones) Update(m->pt);
@@ -277,18 +298,19 @@ static int ClosestZone(const ComboGrid& g, const RECT& r) {
     return ZoneComboAt(g, center);
 }
 
-static void EndDrag(HWND w, bool defer) {
-    if (w != s_drag) return;
+// The drop decision: does the drop of w snap, and into which combination? cur is the pointer
+// at the drop (the hook's own release point for an Alt+drag: inside a low-level hook
+// GetCursorPos still reports the previous sample, which is how a fast drop could pick the
+// zone next door, or none at all). Reads the drag state only.
+static bool Decide(HWND w, POINT cur, size_t& mon, int& combo) {
     bool snap = s_zones && s_mon < g_mons.size() && s_combo >= 0 && !s_cancelled;
-    size_t mon = s_mon;
-    int combo = s_combo;
+    size_t m = s_mon;
+    int c = s_combo;
     if (!snap && g_cfg.snapOnRelease && !s_zones && !s_usedZones && !s_cancelled) {
         // A plain drop: the zone under the pointer — where the title bar was dragged to — decides,
         // not how much of the window body hangs over a neighbour. So the window always lands in the
         // zone the user pointed at, as soon as the title bar is in it; a gap or corner still takes
         // both / all four zones, exactly like the right-button picker.
-        POINT cur;
-        GetCursorPos(&cur);
         size_t pm = MonitorWithLayout(MonitorFromPoint(cur, MONITOR_DEFAULTTONEAREST));
         int k = -1;
         if (pm != SIZE_MAX) {
@@ -299,25 +321,46 @@ static void EndDrag(HWND w, bool defer) {
             if (pm != SIZE_MAX) k = ClosestZone(g_mons[pm].grid, VisualRect(w));
         }
         if (k >= 0) {
-            mon = pm;
-            combo = k;
+            m = pm;
+            c = k;
             snap = true;
         }
     }
     if (s_zones && !snap)
         CrashLog(L"dragsnap: drop without snap: mon=%d combo=%d cancelled=%d", (int)s_mon, s_combo, s_cancelled);
-    Stop();
-    if (snap && s_onSnap) {
-        if (defer && s_placeWnd) {
-            // Decided inside a low-level mouse hook: posting is the only safe handoff — the
-            // placement (a cross-process SetWindowPos) must never run in the hook itself.
-            auto* p = new SnapPlace{ w, mon, combo };
-            if (!PostMessageW(s_placeWnd, WM_TES_SNAP_PLACE, 0, (LPARAM)p)) delete p;
-        } else {
-            s_onSnap(w, g_mons[mon], combo);
-        }
-    }
+    mon = m;
+    combo = c;
+    return snap;
 }
 
-void DragSnapEnd(HWND w) { EndDrag(w, false); }
-void DragSnapEndHooked(HWND w) { EndDrag(w, true); }
+void DragSnapEnd(HWND w) {
+    if (w != s_drag) return;
+    POINT cur;
+    GetCursorPos(&cur);
+    size_t mon = 0;
+    int combo = -1;
+    bool snap = Decide(w, cur, mon, combo);
+    Stop();
+    if (snap && s_onSnap) s_onSnap(w, g_mons[mon], combo);
+}
+
+bool DragSnapEndSplit(HWND w, POINT pt, size_t& mon, int& combo) {
+    if (w != s_drag) return false;
+    // The zone picker follows the pointer right up to the release: the last mouse move can be
+    // a few pixels behind where the button came up (a whole zone, on a fast flick).
+    if (s_zones) Update(pt);
+    bool snap = Decide(w, pt, mon, combo);
+    Stop();
+    // A placement needs the place window to be posted to (winmove posts it once the final
+    // position has landed). Without one the drop cannot snap, so say so.
+    return snap && s_onSnap && s_placeWnd;
+}
+
+void DragSnapPostPlace(HWND w, size_t mon, int combo) {
+    if (!s_placeWnd) return;
+    // Posted, never run inline: this may be called from the mover thread, and the placement
+    // itself (a cross-process SetWindowPos, the flash, the bookkeeping) belongs on the main
+    // thread's message loop.
+    auto* p = new SnapPlace{ w, mon, combo };
+    if (!PostMessageW(s_placeWnd, WM_TES_SNAP_PLACE, 0, (LPARAM)p)) delete p;
+}

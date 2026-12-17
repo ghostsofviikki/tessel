@@ -6,7 +6,8 @@
 #include <windows.h>
 
 // Posted to the place window when a drop must not run inside the low-level mouse hook (see
-// DragSnapEndHooked): lParam is a SnapPlace* the receiver owns and must delete after use.
+// DragSnapEndSplit / DragSnapPostPlace): lParam is a SnapPlace* the receiver owns and must
+// delete after use.
 #define WM_TES_SNAP_PLACE (WM_APP + 20)
 struct SnapPlace { HWND w; size_t mon; int combo; };
 
@@ -15,10 +16,15 @@ struct SnapPlace { HWND w; size_t mon; int combo; };
 void DragSnapInit(HINSTANCE inst, std::function<void(HWND, const MonCtx&, int)> onSnap, HWND placeWnd = nullptr);
 void DragSnapStart(HWND w);  // EVENT_SYSTEM_MOVESIZESTART
 void DragSnapEnd(HWND w);    // EVENT_SYSTEM_MOVESIZEEND
-void DragSnapEndHooked(HWND w);  // the drop was decided inside the mouse hook: the snap placement
-                                 // is posted to placeWnd instead of run here, so a hung target
-                                 // app can never block the hook chain (Windows would then drop
-                                 // Tes's hooks silently and every gesture would stop working)
+// The drop was decided inside the low-level mouse hook (Alt+drag release), where a placement
+// must not run: a hung target app would block the hook chain and Windows would drop Tes's
+// hooks silently. DragSnapEndSplit ends the drag and returns true when the drop snaps, with
+// the monitor and combination to place w into; pt is the pointer at the drop. The caller
+// lands the drop position first and then calls DragSnapPostPlace, so the snap placement is
+// always the last word on where the window ends up (a move still in flight can never land
+// after it and push the snapped window back out to the drop point).
+bool DragSnapEndSplit(HWND w, POINT pt, size_t& mon, int& combo);
+void DragSnapPostPlace(HWND w, size_t mon, int combo);  // posts to placeWnd; any thread
 void DragSnapCancel();       // Escape pressed while dragging: drop without snapping
 void DragSnapReload();       // the layout changed under a drag: drop the stale zone target
 // Test entry: runs a drag of w with the zones on, pointing at p, without real mouse input.
