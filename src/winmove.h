@@ -2,6 +2,8 @@
 // dragging moves that window under the pointer without activating it. The gapdrag mouse hook
 // feeds every low-level event to WinMoveMouse. During the move the right button still picks
 // zones (drag-snap is armed with the move and snaps the drop), and Esc drops without snapping.
+// Positions are applied by a latest-wins worker thread, so the window chases the pointer 1:1
+// even when the target app is slow to process moves.
 #pragma once
 #include <windows.h>
 #include <string>
@@ -27,3 +29,6 @@ void WinMoveTestTarget(HWND w, const std::vector<std::wstring>* excluded);
 // Test-only: drop any move state (window under move, swallowed-release flag) so a new gesture
 // starts clean. Never called by the app; the app's state machine never needs it.
 void WinMoveTestReset();
+// Test-only: wait until the mover thread has applied any stored move, so a test can assert the
+// window position right after feeding moves. Never called by the app (it drains on every end).
+void WinMoveTestFlush();

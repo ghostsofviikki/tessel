@@ -111,16 +111,19 @@ static void TestAltPressStarts() {
 }
 
 // Moving tracks the pointer 1:1 with the grab offset preserved, and the move is NOT consumed
-// (a consumed move would freeze the physical cursor).
+// (a consumed move would freeze the physical cursor). Positions land via the mover thread, so
+// each move is flushed before the window position is asserted.
 static void TestMoveTracks() {
     Reset();
     WinMoveTestKeys(1, 1, 0, 0);
     POINT press = { 300, 250 };  // window at (200,200): grab = (100,50)
     CHECK(WinMoveMouse(WM_LBUTTONDOWN, press) == 1);
     CHECK(WinMoveMouse(WM_MOUSEMOVE, { 600, 450 }) == 0);
+    WinMoveTestFlush();
     RECT r = Rect(g_wnd);
     CHECK(r.left == 500 && r.top == 400);  // (600,450) - grab(100,50)
     CHECK(WinMoveMouse(WM_MOUSEMOVE, { 601, 451 }) == 0);
+    WinMoveTestFlush();
     r = Rect(g_wnd);
     CHECK(r.left == 501 && r.top == 401);
 }
