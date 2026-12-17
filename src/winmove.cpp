@@ -82,9 +82,11 @@ int WinMoveMouse(WPARAM wp, POINT pt) {
     if (s_win) {  // a move is under way
         switch (wp) {
         case WM_MOUSEMOVE:
+            // Tracked but NOT consumed: a suppressed move never reaches the system, so the
+            // physical cursor would freeze in place and the window could not follow it.
             s_last = pt;
             if (!s_pending) { s_pending = true; PostMessageW(s_msg, WM_WINMOVE, 0, 0); }
-            return 1;
+            return 0;
         case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
             Apply(pt);  // final position, applied at once so the window lands where it was dropped
             Stop();
