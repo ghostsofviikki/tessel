@@ -622,6 +622,17 @@ static void MarkSnapped(HWND w, const MonCtx& m, const Combo& c) {
     RecordZone(w, m, c);
 }
 
+// A drop's real work: place the window into the combo, confirm with the flash, remember it.
+// Runs both from the drag-snap callback and from the deferred drop message (WM_TES_SNAP_PLACE),
+// which exists so a snap decided inside the mouse hook never blocks the hook chain.
+static void SnapPlaceDrop(HWND w, const MonCtx& m, int combo) {
+    if (combo < 0 || combo >= (int)m.grid.combos.size()) return;  // a stale target must never index past the end
+    const Combo& c = m.grid.combos[combo];
+    PlaceWindow(w, c.actual);
+    MarkSnapped(w, m, c);
+    Flash(c.actual);  // brief zone-colour flash: confirms the window snapped into the zone
+}
+
 // Which combination the window is in now. Geometry wins over the stored hint,
 // so a window moved by mouse is picked up correctly.
 int CurrentCombo(HWND w, const MonCtx& m) {
@@ -1816,6 +1827,16 @@ static LRESULT CALLBACK WndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_ORGANIZE:
         OrganizeAll();
         return 0;
+    case WM_TES_SNAP_PLACE: {
+        // A drop deferred from the low-level mouse hook (Alt+drag release or Esc): applying it
+        // here in the message loop is what keeps the hook chain free of cross-process waits.
+        auto* p = reinterpret_cast<SnapPlace*>(lp);
+        if (p) {
+            if (IsWindow(p->w) && p->mon < g_mons.size()) SnapPlaceDrop(p->w, g_mons[p->mon], p->combo);
+            delete p;
+        }
+        return 0;
+    }
     case WM_HOTKEY:
         if (wp == HOTKEY_EDITOR && g_cfg.enabled) OpenEditorFor(MonitorUnderCursor(), false);
         else if (wp == HOTKEY_ORGANIZE) OrganizeAll();
@@ -1949,13 +1970,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, WinEventProc, 0, 0, flags);
     SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, nullptr, WinEventProc, 0, 0, flags);
     GapDragInit(inst);
-    DragSnapInit(inst, [](HWND w, const MonCtx& m, int combo) {
-        if (combo < 0 || combo >= (int)m.grid.combos.size()) return;  // a stale target must never index past the end
-        const Combo& c = m.grid.combos[combo];
-        PlaceWindow(w, c.actual);
-        MarkSnapped(w, m, c);
-        Flash(c.actual);  // brief zone-colour flash: confirms the window snapped into the zone
-    });
+    DragSnapInit(inst, [](HWND w, const MonCtx& m, int combo) { SnapPlaceDrop(w, m, combo); }, g_hwnd);
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {

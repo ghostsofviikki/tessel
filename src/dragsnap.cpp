@@ -12,6 +12,8 @@ namespace {
 constexpr COLORREF kKey = RGB(255, 0, 255);  // transparent background of the overlay
 
 HINSTANCE s_inst;
+HWND s_placeWnd;  // the main thread's hidden window: drops decided inside the mouse hook are
+                  // posted to it instead of running inline (a hook must never block)
 std::function<void(HWND, const MonCtx&, int)> s_onSnap;
 HWND s_drag;          // window being dragged
 bool s_zones;         // right button toggled the zones on
@@ -191,8 +193,9 @@ int SnapReach(const MonCtx& m) {
     return MulDiv(g_cfg.snapAreaPx, (int)dx, 96);
 }
 
-void DragSnapInit(HINSTANCE inst, std::function<void(HWND, const MonCtx&, int)> onSnap) {
+void DragSnapInit(HINSTANCE inst, std::function<void(HWND, const MonCtx&, int)> onSnap, HWND placeWnd) {
     s_inst = inst;
+    s_placeWnd = placeWnd;
     s_onSnap = std::move(onSnap);
     s_overlayReady = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     CloseHandle(CreateThread(nullptr, 0, OverlayThread, nullptr, 0, nullptr));
@@ -274,7 +277,7 @@ static int ClosestZone(const ComboGrid& g, const RECT& r) {
     return ZoneComboAt(g, center);
 }
 
-void DragSnapEnd(HWND w) {
+static void EndDrag(HWND w, bool defer) {
     if (w != s_drag) return;
     bool snap = s_zones && s_mon < g_mons.size() && s_combo >= 0 && !s_cancelled;
     size_t mon = s_mon;
@@ -304,5 +307,17 @@ void DragSnapEnd(HWND w) {
     if (s_zones && !snap)
         CrashLog(L"dragsnap: drop without snap: mon=%d combo=%d cancelled=%d", (int)s_mon, s_combo, s_cancelled);
     Stop();
-    if (snap && s_onSnap) s_onSnap(w, g_mons[mon], combo);
+    if (snap && s_onSnap) {
+        if (defer && s_placeWnd) {
+            // Decided inside a low-level mouse hook: posting is the only safe handoff — the
+            // placement (a cross-process SetWindowPos) must never run in the hook itself.
+            auto* p = new SnapPlace{ w, mon, combo };
+            if (!PostMessageW(s_placeWnd, WM_TES_SNAP_PLACE, 0, (LPARAM)p)) delete p;
+        } else {
+            s_onSnap(w, g_mons[mon], combo);
+        }
+    }
 }
+
+void DragSnapEnd(HWND w) { EndDrag(w, false); }
+void DragSnapEndHooked(HWND w) { EndDrag(w, true); }

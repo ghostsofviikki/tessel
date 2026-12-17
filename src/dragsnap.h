@@ -3,11 +3,22 @@
 #pragma once
 #include "layout.h"
 #include <functional>
+#include <windows.h>
+
+// Posted to the place window when a drop must not run inside the low-level mouse hook (see
+// DragSnapEndHooked): lParam is a SnapPlace* the receiver owns and must delete after use.
+#define WM_TES_SNAP_PLACE (WM_APP + 20)
+struct SnapPlace { HWND w; size_t mon; int combo; };
 
 // onSnap places the window and records it; it is called when a drop lands on a zone.
-void DragSnapInit(HINSTANCE inst, std::function<void(HWND, const MonCtx&, int combo)> onSnap);
+// placeWnd receives deferred drops (WM_TES_SNAP_PLACE); with nullptr every drop runs inline.
+void DragSnapInit(HINSTANCE inst, std::function<void(HWND, const MonCtx&, int)> onSnap, HWND placeWnd = nullptr);
 void DragSnapStart(HWND w);  // EVENT_SYSTEM_MOVESIZESTART
 void DragSnapEnd(HWND w);    // EVENT_SYSTEM_MOVESIZEEND
+void DragSnapEndHooked(HWND w);  // the drop was decided inside the mouse hook: the snap placement
+                                 // is posted to placeWnd instead of run here, so a hung target
+                                 // app can never block the hook chain (Windows would then drop
+                                 // Tes's hooks silently and every gesture would stop working)
 void DragSnapCancel();       // Escape pressed while dragging: drop without snapping
 void DragSnapReload();       // the layout changed under a drag: drop the stale zone target
 // Test entry: runs a drag of w with the zones on, pointing at p, without real mouse input.

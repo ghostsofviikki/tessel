@@ -4,6 +4,8 @@
 // zones (drag-snap is armed with the move and snaps the drop), and Esc drops without snapping.
 #pragma once
 #include <windows.h>
+#include <string>
+#include <vector>
 
 // One event from the low-level mouse hook (wp = message, pt = cursor position).
 // Returns 1 when the event was consumed: an Alt + drag move is under way, or its press just
@@ -15,3 +17,13 @@ bool WinMoveActive();
 // (only the release of the starting button can end the move — see dragsnap.cpp).
 UINT WinMoveStartVk();
 void WinMoveCancel();  // Esc: drop the window where it is; the release that follows is swallowed
+// Test-only (sandbox tests, see tests/winmove_test.cpp): inject virtual key states instead of
+// reading the hardware. Each argument: 0 up, 1 down, -1 read the real state. The app never calls
+// this; with the defaults (-1) the key state comes from GetAsyncKeyState exactly as before.
+void WinMoveTestKeys(int alt, int lbutton, int rbutton, int mbutton);
+// Test-only: override the window Tes moves and the excluded-window check for sandbox tests.
+// Pass nullptr (or an empty vector) to fall back to the real lookup. Never called by the app.
+void WinMoveTestTarget(HWND w, const std::vector<std::wstring>* excluded);
+// Test-only: drop any move state (window under move, swallowed-release flag) so a new gesture
+// starts clean. Never called by the app; the app's state machine never needs it.
+void WinMoveTestReset();

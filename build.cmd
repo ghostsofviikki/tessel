@@ -35,4 +35,7 @@ set FILES=
 for %%f in (%SRC%) do call set FILES=%%FILES%% "%ROOT%src\%%f.cpp"
 cl %CFLAGS% %FILES% "%OBJ%\tes.res" /Fe"%ROOT%bin\tes.exe" /link /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF %LIBS% || exit /b 1
 cl %CFLAGS% "%ROOT%tests\combos_test.cpp" "%ROOT%src\combos.cpp" "%ROOT%src\layout.cpp" "%ROOT%src\store.cpp" /Fe"%ROOT%bin\combos_test.exe" /link /SUBSYSTEM:CONSOLE %LIBS% || exit /b 1
-"%ROOT%bin\combos_test.exe"
+"%ROOT%bin\combos_test.exe" || exit /b 1
+rem Alt+drag-to-move tests: winmove.cpp compiled in, its externals stubbed by the test.
+cl %CFLAGS% "%ROOT%tests\winmove_test.cpp" "%ROOT%src\winmove.cpp" /Fe"%ROOT%bin\winmove_test.exe" /link /SUBSYSTEM:CONSOLE %LIBS% || exit /b 1
+"%ROOT%bin\winmove_test.exe" || exit /b 1
