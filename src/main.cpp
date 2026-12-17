@@ -1493,6 +1493,8 @@ void OrganizeAll() {
 static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LONG child, DWORD, DWORD) {
     if (!w || obj != OBJID_WINDOW || child != CHILDID_SELF || GetAncestor(w, GA_ROOT) != w) return;
     if (ev == EVENT_SYSTEM_MOVESIZESTART) {
+        if (WinMoveActive()) return;  // Tes itself is moving the window (alt-drag): winmove owns
+                                      // the drag-snap state, a stray move event must not re-arm it
         // Only the one that applies, so a resize doesn't carry the drag-snap mouse hook around
         // (and a move doesn't carry the resize tracking). A maximized window can't be edge-resized,
         // and its title bar sits right at the screen edge, so a grab there is always a move.
@@ -1501,6 +1503,7 @@ static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LON
         return;
     }
     if (ev == EVENT_SYSTEM_MOVESIZEEND) {
+        if (WinMoveActive()) return;  // alt-drag: winmove ends the snap itself on the button release
         DragSnapEnd(w);     // snaps if the zones were up (a move)
         GapResizeEnd(w);    // moves the zone divider (a resize)
         // A window dragged into a zone by mouse counts as that app's last zone too.
@@ -1945,7 +1948,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, WinEventProc, 0, 0, flags);
     SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, WinEventProc, 0, 0, flags);
     SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, nullptr, WinEventProc, 0, 0, flags);
-    WinMoveInit(inst);
     GapDragInit(inst);
     DragSnapInit(inst, [](HWND w, const MonCtx& m, int combo) {
         if (combo < 0 || combo >= (int)m.grid.combos.size()) return;  // a stale target must never index past the end
@@ -1969,7 +1971,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         g_orgHookThread = nullptr;
     }
     GapDragShutdown();
-    WinMoveShutdown();
     if (mutex) CloseHandle(mutex);
     return 0;
 }

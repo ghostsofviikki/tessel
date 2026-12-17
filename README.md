@@ -103,7 +103,7 @@ Middle-click a window's title bar to close it. A normal title bar is the strip b
 
 Hold **Alt** and drag anywhere on a window — title bar, body or border — and the window follows the pointer. Any mouse button can start the move (Alt + left, right or middle), so swapped mouse buttons behave the same. The window is not activated, so a background window can be repositioned without giving it focus. Press **Esc** to drop it where it is.
 
-Tes leaves its own windows, the desktop and taskbar, minimized or maximized windows, tool windows, fixed-size popups, fullscreen apps, excluded apps and windows at another elevation level alone. During a normal title-bar drag the right button still picks zones as before; and while another button is already held, Alt+press does nothing, so the gestures never fight. The ini key is `alt_drag_move` (Settings → Mouse: **Alt + drag moves any window**, on by default).
+Tes leaves its own windows, the desktop and taskbar, minimized or maximized windows, tool windows, fixed-size popups, fullscreen apps, excluded apps and windows at another elevation level alone. The window tracks the pointer one-to-one while it moves. During an Alt+drag the right button still picks zones — the zones come up exactly as in a normal title-bar drag, and dropping snaps the window into the zone (or gap or corner) under the cursor; **Esc** drops without snapping. While another button is already held, Alt+press does nothing, so the gestures never fight. The ini key is `alt_drag_move` (Settings → Mouse: **Alt + drag moves any window**, on by default).
 
 ## New windows
 

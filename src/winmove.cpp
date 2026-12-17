@@ -1,16 +1,13 @@
 #include "winmove.h"
 #include "app.h"
+#include "dragsnap.h"
 #include "snap.h"
 
 namespace {
 
-constexpr UINT WM_WINMOVE = WM_APP + 20;  // coalesced position update, handled on the main thread
-
-HWND s_msg;
 HWND s_win;      // window being moved. Main thread only: the mouse hook runs there.
+UINT s_startVk;  // the button that started the drag; its release ends the move
 POINT s_grab{};  // offset from the window's top-left corner to the press point
-POINT s_last{};
-bool s_pending;  // a position update is queued for the message window
 bool s_eatUp;    // cancel swallowed the press; the release must not reach the app either
 
 // A window Tes may move: a normal top-level window that is not Tes itself. IsSnappable already
@@ -26,7 +23,6 @@ bool Movable(HWND w) {
 
 void Stop() {
     s_win = nullptr;
-    s_pending = false;
 }
 
 void Apply(POINT pt) {
@@ -37,15 +33,6 @@ void Apply(POINT pt) {
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 }
 
-LRESULT CALLBACK MsgProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_WINMOVE) {
-        s_pending = false;  // coalesced: only the latest position is ever applied
-        Apply(s_last);
-        return 0;
-    }
-    return DefWindowProcW(w, msg, wp, lp);
-}
-
 // Is a button held down, other than the one just pressed (it is down by definition)?
 // Another button already held means a native move/resize loop or a gap drag is under way;
 // that gesture keeps its meaning (the right button during a drag still picks zones).
@@ -53,27 +40,26 @@ bool Held(UINT vk, UINT skip) {
     return vk != skip && (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
-}  // namespace
-
-void WinMoveInit(HINSTANCE inst) {
-    WNDCLASSW mc{};
-    mc.lpfnWndProc = MsgProc;
-    mc.hInstance = inst;
-    mc.lpszClassName = L"Tes.WinMoveMsg";
-    RegisterClassW(&mc);
-    s_msg = CreateWindowExW(0, mc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
-}
-
-void WinMoveShutdown() {
-    if (s_msg) DestroyWindow(s_msg);
-    s_msg = nullptr;
+// The move ends: the window lands where the pointer is, then drag-snap takes over the drop —
+// snapping into the zone the right button picked (or the snap-on-release zone), and clearing
+// the zone display. Stop() afterwards drops the move state.
+void EndMove(POINT pt) {
+    if (!s_win) return;
+    HWND w = s_win;
+    Apply(pt);
+    DragSnapEnd(w);
     Stop();
 }
+
+}  // namespace
 
 bool WinMoveActive() { return s_win != nullptr; }
 
 void WinMoveCancel() {
     if (!s_win) return;
+    HWND w = s_win;
+    DragSnapCancel();  // Esc: drop where it is — the zone display clears and no snap happens
+    DragSnapEnd(w);
     Stop();
     s_eatUp = true;
 }
@@ -82,14 +68,22 @@ int WinMoveMouse(WPARAM wp, POINT pt) {
     if (s_win) {  // a move is under way
         switch (wp) {
         case WM_MOUSEMOVE:
-            // Tracked but NOT consumed: a suppressed move never reaches the system, so the
-            // physical cursor would freeze in place and the window could not follow it.
-            s_last = pt;
-            if (!s_pending) { s_pending = true; PostMessageW(s_msg, WM_WINMOVE, 0, 0); }
+            // Moved directly, NOT consumed: a suppressed move never reaches the system, so the
+            // physical cursor would freeze in place. SWP_ASYNCWINDOWPOS never waits for the
+            // target app (always another process — Tes's own windows are excluded), so this is
+            // safe inside the hook and the window tracks the pointer 1:1, with no queue and no
+            // coalescing lag.
+            if (!(GetAsyncKeyState(s_startVk) & 0x8000)) {
+                // The drag button is no longer down, yet its release never reached us: the
+                // drag-snap hook swallows right-button releases while it is armed (e.g. the
+                // drag was started with the right button). Stop following at once.
+                EndMove(pt);
+                return 0;
+            }
+            Apply(pt);
             return 0;
         case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
-            Apply(pt);  // final position, applied at once so the window lands where it was dropped
-            Stop();
+            EndMove(pt);  // final position, then the snap decision (zones up, or snap-on-release)
             return 1;
         case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
             return 1;  // extra presses during a move do nothing
@@ -115,9 +109,13 @@ int WinMoveMouse(WPARAM wp, POINT pt) {
     w = GetAncestor(w, GA_ROOT);
     if (!Movable(w)) return 0;
     s_win = w;
+    s_startVk = vk;
     RECT r;
     GetWindowRect(w, &r);
     s_grab = { pt.x - r.left, pt.y - r.top };
-    s_last = pt;
+    // The zones work during the move too: the other button (VK_RBUTTON) toggles the zone display
+    // exactly like in a normal title-bar drag, and the drop snaps — drag-snap only ever arms on
+    // the MOVESIZE event, which a SetWindowPos move never raises, so arm it here.
+    DragSnapStart(s_win);
     return 1;  // the press is consumed: no native move loop starts and the app never sees it
 }
