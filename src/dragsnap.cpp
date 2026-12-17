@@ -2,6 +2,7 @@
 #include "app.h"
 #include "crash.h"
 #include "snap.h"
+#include "winmove.h"
 #include <shellscalingapi.h>
 #include <mutex>
 #include <vector>
@@ -159,7 +160,13 @@ LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
             else Hide();
             return 1;
         }
-        if (wp == WM_RBUTTONUP) return 1;
+        if (wp == WM_RBUTTONUP) {
+            // An Alt+drag started with the right button needs this release: WinMoveMouse ends
+            // the move on it and the drop snaps. Pass it on; for every other drag the release
+            // stays swallowed — the app and the move loop never see a stray right-button up.
+            if (WinMoveActive() && WinMoveStartVk() == VK_RBUTTON) return CallNextHookEx(s_mouse, code, wp, lp);
+            return 1;
+        }
         if (wp == WM_MOUSEMOVE && s_zones) Update(m->pt);
     }
     return CallNextHookEx(s_mouse, code, wp, lp);

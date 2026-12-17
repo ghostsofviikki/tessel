@@ -10,4 +10,8 @@
 // started. Anything else returns 0 and the event keeps its normal meaning.
 int WinMoveMouse(WPARAM wp, POINT pt);
 bool WinMoveActive();
+// The button that started the current move, or 0 when no move is under way. The drag-snap hook
+// uses this to recognise a right-button release that must be passed on instead of swallowed
+// (only the release of the starting button can end the move — see dragsnap.cpp).
+UINT WinMoveStartVk();
 void WinMoveCancel();  // Esc: drop the window where it is; the release that follows is swallowed
