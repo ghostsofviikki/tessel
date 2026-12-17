@@ -69,16 +69,33 @@ void Apply(POINT pt) {
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 }
 
+// Same, but for a window already detached from the move state: EndMove stops the move before
+// its final placement (a worker blocked on WM_SYNCPAINT must not apply after the drop), and
+// Apply reads s_win, which is gone by then.
+void ApplyTo(HWND w, POINT pt) {
+    SetWindowPos(w, nullptr, pt.x - s_grab.x, pt.y - s_grab.y, 0, 0,
+        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+}
+
 LONG64 Pack(POINT pt) { return ((LONG64)pt.y << 32) | (LONG64)(DWORD)pt.x; }
 POINT Unpack(LONG64 v) { POINT pt; pt.x = (LONG)(DWORD)v; pt.y = (LONG)(v >> 32); return pt; }
 
 // Worker-side placement. Death is noticed by the hook thread (which owns the unwind), never
 // here: a move stored for a window that has since died simply finds s_win gone or the HWND dead.
+//
+// WM_SYNCPAINT backpressure is what makes the drag feel 1:1. An async SetWindowPos only POSTS
+// the move to the target app's queue; a busy app drains that queue slower than the mouse
+// produces moves, so the requests pile up and the window "slides" through the whole backlog —
+// trailing the cursor, then jumping to catch up. Waiting on WM_SYNCPAINT after each posted move
+// (same trick AltDrag uses) forces the target to process it before this thread continues, so the
+// window is never more than one move behind and no backlog ever forms. The timeout keeps a hung
+// app from trapping the worker; this all runs off the hook thread, so the mouse never waits.
 void ApplyPt(POINT pt) {
     HWND w = s_win;
     if (!w || !IsWindow(w)) return;
     SetWindowPos(w, nullptr, pt.x - s_grab.x, pt.y - s_grab.y, 0, 0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    SendMessageTimeoutW(w, WM_SYNCPAINT, 0, 0, SMTO_NORMAL, 50, nullptr);
 }
 
 DWORD WINAPI WorkerThread(LPVOID) {
@@ -150,6 +167,8 @@ int Arm(UINT vk, POINT pt) {
 void EndMove(POINT pt) {
     if (!s_win) return;
     HWND w = s_win;
+    Stop();   // the worker must not apply anything more: blocked on WM_SYNCPAINT it could still
+              // land an older point AFTER this final position and undo the drop
     Drain();  // the worker's last move lands before this final position, never after it
     if (!IsWindow(w)) {
         // The window died mid-move: unwound here because no further event is guaranteed to
@@ -158,7 +177,7 @@ void EndMove(POINT pt) {
         Unwind(w, true);
         return;
     }
-    Apply(pt);  // the final position under the pointer
+    ApplyTo(w, pt);  // the final position under the pointer
     // The drag-snap state must be unwound either way, or its mouse hook stays armed forever and
     // swallows every right-button click on the desktop. End goes through DragSnapEndHooked:
     // this runs inside the mouse hook, so a snap placement is posted to the message loop
@@ -190,6 +209,7 @@ void WinMoveTestFlush() { Drain(); }  // tests: wait until the worker has applie
 void WinMoveCancel() {
     if (!s_win) return;
     HWND w = s_win;
+    Stop();   // before the drain: a worker blocked on WM_SYNCPAINT must not apply after the drop
     Drain();  // pending moves land first: Esc drops the window exactly where the worker left it
     Unwind(w, true);  // Esc: drop where it is — the zone display clears and no snap happens
     s_eatUp = true;   // Esc arrives inside the keyboard hook: the release must not block it either
@@ -246,8 +266,8 @@ int WinMoveMouse(WPARAM wp, POINT pt) {
             // No DragSnapEndHooked here: the fresh Arm below re-arms drag-snap through
             // DragSnapStart, which stops and hides the stale drag first — a deferred end would
             // only post a drop that the fresh start supersedes anyway.
+            Stop();   // before the drain: a worker blocked on WM_SYNCPAINT must not apply after Stop
             Drain();  // pending moves land before the fresh grab offset is computed
-            Stop();
             DragSnapCancel();
             return Arm(pressVk, pt);
         }
