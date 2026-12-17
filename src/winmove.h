@@ -2,6 +2,8 @@
 // dragging moves that window under the pointer without activating it. The gapdrag mouse hook
 // feeds every low-level event to WinMoveMouse. During the move the other button still picks
 // zones (drag-snap is armed with the move and snaps the drop), and Esc drops without snapping.
+// A maximized window is restored on the first movement (like a title-bar drag), so it can be
+// dragged to another monitor too; a press and release with no movement leaves it maximized.
 // Positions are applied by a latest-wins worker thread, synchronously, so the window chases the
 // pointer 1:1 even when the target app is slow to process moves.
 #pragma once

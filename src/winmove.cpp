@@ -8,6 +8,7 @@ namespace {
 HWND s_win;      // window being moved. Main thread only: the mouse hook runs there.
 UINT s_startVk;  // the button that started the drag; only its release ends the move
 POINT s_grab{};  // offset from the window's top-left corner to the press point
+bool s_moved;    // the pointer moved during this drag (a press and release without movement is a click)
 bool s_eatUp;    // cancel swallowed the press; the release must not reach the app either
 
 // Latest-wins mover (mirrors the gapdrag overlay thread): the mouse hook only stores the
@@ -33,6 +34,7 @@ struct Drop {
     size_t mon;
     int combo;
     bool snap;
+    bool moved;         // the pointer moved: a maximized window must be restored at (x, y)
 };
 SLIST_HEADER s_drops;
 volatile LONG s_dropsPending = 0;  // queued or being processed; Drain waits for it to reach 0
@@ -55,7 +57,9 @@ int Injected(UINT vk) {
 
 // A window Tes may move: a normal top-level window that is not Tes itself. IsSnappable already
 // rules out the desktop and taskbar, cloaked, minimized, tool and fixed-size windows, fullscreen
-// apps, excluded apps and windows at another elevation level; maximized windows are added here.
+// apps, excluded apps and windows at another elevation level. Maximized windows are movable:
+// the first movement restores them (see RestoreZoomed), exactly like dragging a maximized
+// window's title bar does.
 bool Movable(HWND w) {
     if (!g_cfg.altDragMove || !w) return false;
     DWORD pid = 0;
@@ -63,11 +67,12 @@ bool Movable(HWND w) {
     // The self-exclusion applies to real lookups only: sandbox tests inject a window created in
     // this very process (WinMoveTestTarget), which must stay movable for the test.
     if (!s_testTarget && pid == GetCurrentProcessId()) return false;
-    return IsSnappable(w, s_testExcluded ? *s_testExcluded : g_cfg.excluded) && !IsZoomed(w);
+    return IsSnappable(w, s_testExcluded ? *s_testExcluded : g_cfg.excluded);
 }
 
 void Stop() {
     s_win = nullptr;
+    s_moved = false;
 }
 
 // The drop never happens (the window died or Esc was pressed): the zone display clears where
@@ -80,11 +85,37 @@ void UnwindCancelled(HWND w) {
     DragSnapEndSplit(w, POINT{}, mon, combo);  // cancelled: never snaps, only ends the drag state
 }
 
+// A maximized window is pinned to its monitor: Windows ignores moves of it, so a drag that
+// starts on one has to restore it to its normal size first - the same thing that happens when
+// a maximized window's title bar is dragged, and what lets a maximized window travel to
+// another monitor. It is restored with its top-left corner at (x, y) - the pointer minus the
+// grab offset - so the window appears under the pointer at the size it keeps for the rest of
+// the drag. The grab offset was taken proportionally at the press (see Arm): the pointer keeps
+// its relative place on the smaller restored window instead of jumping to a corner.
+// SW_SHOWNOACTIVATE restores without activating: an Alt+drag never takes the focus (SW_RESTORE
+// would). The SetWindowPos the callers do next pins the restored window's exact position (the
+// invisible DWM borders can differ between the maximized and the restored state, so the rect
+// the restore alone lands on is not guaranteed to be pixel-exact).
+void RestoreZoomed(HWND w, int x, int y) {
+    WINDOWPLACEMENT wp{ sizeof(wp) };
+    if (!GetWindowPlacement(w, &wp)) return;
+    LONG nw = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+    LONG nh = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+    if (nw <= 0 || nh <= 0) return;
+    wp.showCmd = SW_SHOWNOACTIVATE;
+    wp.rcNormalPosition.left = x;
+    wp.rcNormalPosition.top = y;
+    wp.rcNormalPosition.right = x + nw;
+    wp.rcNormalPosition.bottom = y + nh;
+    SetWindowPlacement(w, &wp);
+}
+
 void Apply(POINT pt) {
     if (!s_win) return;
     // ASYNC so a busy app never holds up the mouse hook; NOACTIVATE so a background window can
     // be moved without taking focus. The caller has verified the window is alive. (Only the
     // no-worker fallback gets here: the mover thread applies its moves synchronously.)
+    if (IsZoomed(s_win)) RestoreZoomed(s_win, pt.x - s_grab.x, pt.y - s_grab.y);  // first move of a maximized window
     SetWindowPos(s_win, nullptr, pt.x - s_grab.x, pt.y - s_grab.y, 0, 0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 }
@@ -111,6 +142,9 @@ POINT Unpack(LONG64 v) { POINT pt; pt.x = (LONG)(DWORD)v; pt.y = (LONG)(v >> 32)
 void ApplyPt(POINT pt) {
     HWND w = s_win;
     if (!w || !IsWindow(w)) return;
+    // Still maximized: the drag started on a maximized window and this is the first movement
+    // that reached the window. Restore it under the pointer, then move it as usual.
+    if (IsZoomed(w)) RestoreZoomed(w, pt.x - s_grab.x, pt.y - s_grab.y);
     SetWindowPos(w, nullptr, pt.x - s_grab.x, pt.y - s_grab.y, 0, 0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -136,8 +170,17 @@ DWORD WINAPI WorkerThread(LPVOID) {
             Drop* d = reinterpret_cast<Drop*>(e);
             Drop drop = *d;
             delete d;
-            if (IsWindow(drop.w))
-                SetWindowPos(drop.w, nullptr, drop.x, drop.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (IsWindow(drop.w)) {
+                // Still maximized at the drop: either the drag never moved (a press and release
+                // on a maximized window: a click - the window stays maximized where it is,
+                // SetWindowPos would only shift the maximized frame off its monitor) or the
+                // release came right behind the first movement, before this thread got to
+                // apply it: then the window is restored here, at the drop position.
+                // A snap placement (posted below) restores the window itself.
+                if (IsZoomed(drop.w) && drop.moved) RestoreZoomed(drop.w, drop.x, drop.y);
+                if (!IsZoomed(drop.w))
+                    SetWindowPos(drop.w, nullptr, drop.x, drop.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             if (drop.snap) DragSnapPostPlace(drop.w, drop.mon, drop.combo);
             InterlockedDecrement(&s_dropsPending);
         }
@@ -183,11 +226,34 @@ int Arm(UINT vk, POINT pt) {
     if (!w) return 0;
     w = GetAncestor(w, GA_ROOT);
     if (!Movable(w)) return 0;
-    s_win = w;
-    s_startVk = vk;
     RECT r;
     GetWindowRect(w, &r);
-    s_grab = { pt.x - r.left, pt.y - r.top };
+    POINT grab{ pt.x - r.left, pt.y - r.top };
+    if (IsZoomed(w)) {
+        // Maximized: pinned to its monitor, restored on the first movement (RestoreZoomed).
+        // Until then the grab offset is proportional - the press point's relative place across
+        // the maximized window is kept on the smaller restored window, so the window appears
+        // around the pointer instead of jumping out from under it.
+        WINDOWPLACEMENT wp{ sizeof(wp) };
+        if (!GetWindowPlacement(w, &wp)) return 0;
+        LONG nw = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+        LONG nh = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+        LONG mw = r.right - r.left;
+        LONG mh = r.bottom - r.top;
+        if (nw <= 0 || nh <= 0) return 0;
+        if (mw < 1) mw = 1;
+        if (mh < 1) mh = 1;
+        grab.x = MulDiv(pt.x - r.left, nw, mw);
+        grab.y = MulDiv(pt.y - r.top, nh, mh);
+        if (grab.x < 0) grab.x = 0;
+        if (grab.y < 0) grab.y = 0;
+        if (grab.x > nw - 1) grab.x = nw - 1;
+        if (grab.y > nh - 1) grab.y = nh - 1;
+    }
+    s_win = w;
+    s_startVk = vk;
+    s_grab = grab;
+    s_moved = false;
     // The zones work during the move too: the other button toggles the zone display exactly
     // like in a normal title-bar drag, and the drop snaps — drag-snap only ever arms on the
     // MOVESIZE event, which a SetWindowPos move never raises, so arm it here.
@@ -203,6 +269,7 @@ int Arm(UINT vk, POINT pt) {
 void EndMove(POINT pt) {
     if (!s_win) return;
     HWND w = s_win;
+    const bool moved = s_moved;
     Stop();  // the worker must not apply anything more to this window
     if (!IsWindow(w)) {
         // The window died mid-move: unwound here because no further event is guaranteed to
@@ -229,11 +296,17 @@ void EndMove(POINT pt) {
         d->mon = mon;
         d->combo = combo;
         d->snap = snap;
+        d->moved = moved;
         InterlockedIncrement(&s_dropsPending);
         InterlockedPushEntrySList(&s_drops, &d->link);
         SetEvent(s_moveEv);
     } else {
-        ApplyTo(w, pt);  // no mover thread: land the position inline, then the snap
+        // No mover thread: land the position inline, then the snap. A press and release with
+        // no movement leaves a maximized window maximized (a click is not a drag).
+        if (moved) {
+            if (IsZoomed(w)) RestoreZoomed(w, pt.x - s_grab.x, pt.y - s_grab.y);
+            ApplyTo(w, pt);
+        }
         if (snap) DragSnapPostPlace(w, mon, combo);
     }
 }
@@ -254,6 +327,7 @@ void WinMoveTestReset() {
     WinMoveTestFlush();  // any move a previous test left pending is applied before the state drops
     s_win = nullptr;
     s_startVk = 0;
+    s_moved = false;
     s_eatUp = false;
 }
 
@@ -298,6 +372,7 @@ int WinMoveMouse(WPARAM wp, POINT pt) {
                 UnwindCancelled(s_win);
                 return 0;
             }
+            s_moved = true;
             if (s_worker) {
                 InterlockedExchange64(&s_lastPt, Pack(pt));
                 InterlockedIncrement(&s_seq);

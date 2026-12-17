@@ -83,6 +83,9 @@ static void Reset() {
     g_cfg.altDragMove = true;
     g_cfg.excluded.clear();
     if (g_wnd) {  // back to the start rect, so every test's grab offsets are the same
+        // A maximized window ignores SetWindowPos: restore it first (the maximize tests leave
+        // the window maximized on purpose).
+        if (IsZoomed(g_wnd)) ShowWindow(g_wnd, SW_SHOWNOACTIVATE);
         SetWindowPos(g_wnd, nullptr, 200, 200, 400, 300, SWP_NOACTIVATE | SWP_NOZORDER);
         Pump();
     }
@@ -333,7 +336,191 @@ static void TestPlainDropLands() {
     CHECK(r.left == 420 && r.top == 370);  // (520,420) - grab(100,50)
 }
 
+// --- maximized windows ------------------------------------------------------------------
+// The tests run on a private desktop (see main), so maximizing the window shows nothing on
+// the user's desktop and takes no focus from it.
+
+static void MaximizeTestWindow() {
+    ShowWindow(g_wnd, SW_MAXIMIZE);
+    Pump();
+}
+
+// A drag that starts on a maximized window: the press is consumed (it used to be ignored, so
+// Alt+drag did nothing at all on a maximized window), the window stays maximized until the
+// pointer moves, the first movement restores it under the pointer with a proportional grab,
+// and from then on it tracks the pointer 1:1 like any other window - which is what lets a
+// maximized window be dragged to another monitor.
+static void TestMaximizedDrag() {
+    Reset();
+    MaximizeTestWindow();
+    CHECK(IsZoomed(g_wnd));
+    RECT maxR = Rect(g_wnd);
+    WINDOWPLACEMENT wp{ sizeof(wp) };
+    GetWindowPlacement(g_wnd, &wp);
+    LONG nw = wp.rcNormalPosition.right - wp.rcNormalPosition.left;  // 400
+    LONG nh = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;  // 300
+    CHECK(nw == 400 && nh == 300);
+    POINT press{ (maxR.left + maxR.right) / 2, (maxR.top + maxR.bottom) / 2 };  // middle of the window
+    LONG gx = MulDiv(press.x - maxR.left, nw, maxR.right - maxR.left);
+    LONG gy = MulDiv(press.y - maxR.top, nh, maxR.bottom - maxR.top);
+    WinMoveTestKeys(1, 1, 0, 0);
+    CHECK(WinMoveMouse(WM_LBUTTONDOWN, press) == 1);
+    CHECK(WinMoveActive());
+    CHECK(IsZoomed(g_wnd));  // a press alone does not un-maximize: the window has not moved yet
+    POINT mv{ press.x + 120, press.y + 60 };
+    CHECK(WinMoveMouse(WM_MOUSEMOVE, mv) == 0);
+    WinMoveTestFlush();
+    RECT r = Rect(g_wnd);
+    CHECK(!IsZoomed(g_wnd));  // restored by the first movement
+    CHECK(r.right - r.left == nw && r.bottom - r.top == nh);
+    // The press was in the middle of the maximized window, so the pointer sits in the middle
+    // of the restored one (proportional grab), and the window appeared around it.
+    CHECK(mv.x - r.left == gx && mv.y - r.top == gy);
+    CHECK(gx == nw / 2 && gy == nh / 2);
+    // 1:1 tracking from here on.
+    CHECK(WinMoveMouse(WM_MOUSEMOVE, { mv.x + 10, mv.y + 5 }) == 0);
+    WinMoveTestFlush();
+    r = Rect(g_wnd);
+    CHECK(r.left == mv.x - gx + 10 && r.top == mv.y - gy + 5);
+    // The release lands it at the drop point.
+    CHECK(WinMoveMouse(WM_LBUTTONUP, { mv.x + 20, mv.y + 10 }) == 1);
+    CHECK(!WinMoveActive());
+    CHECK(g_snapEnd == 1);
+    WinMoveTestFlush();
+    r = Rect(g_wnd);
+    CHECK(r.left == mv.x + 20 - gx && r.top == mv.y + 10 - gy);
+}
+
+// A press and release on a maximized window with no movement in between is a click, not a
+// drag: the window stays maximized and does not move.
+static void TestMaximizedClickStaysMaximized() {
+    Reset();
+    MaximizeTestWindow();
+    RECT maxR = Rect(g_wnd);
+    WinMoveTestKeys(1, 1, 0, 0);
+    POINT press{ maxR.left + 100, maxR.top + 100 };
+    CHECK(WinMoveMouse(WM_LBUTTONDOWN, press) == 1);
+    CHECK(WinMoveActive());
+    CHECK(WinMoveMouse(WM_LBUTTONUP, press) == 1);
+    CHECK(!WinMoveActive());
+    CHECK(g_snapEnd == 1 && g_snapPost == 0);
+    WinMoveTestFlush();
+    CHECK(IsZoomed(g_wnd));
+    RECT r = Rect(g_wnd);
+    CHECK(EqualRect(&r, &maxR));
+}
+
+// A click on a maximized window whose drop decides to snap (the zone under the pointer): the
+// snap placement is posted and the maximized window is never shifted by the raw drop position
+// - the placement (PlaceWindow) restores it itself.
+static void TestMaximizedClickSnapPosted() {
+    Reset();
+    g_snapWants = true;
+    MaximizeTestWindow();
+    RECT maxR = Rect(g_wnd);
+    WinMoveTestKeys(1, 1, 0, 0);
+    POINT press{ maxR.left + 100, maxR.top + 100 };
+    CHECK(WinMoveMouse(WM_LBUTTONDOWN, press) == 1);
+    CHECK(WinMoveMouse(WM_LBUTTONUP, press) == 1);
+    WinMoveTestFlush();
+    CHECK(g_snapPost == 1);
+    CHECK(IsZoomed(g_wnd));  // the raw drop did not move the maximized window
+    RECT r = Rect(g_wnd);
+    CHECK(EqualRect(&r, &maxR));
+    CHECK(EqualRect(&g_rectAtPost, &maxR));  // still maximized when the snap was posted
+    g_snapWants = false;
+}
+
+// A release right behind the first movement (the move has not been applied yet when the drop
+// arrives): the mover thread restores the window with that move first, then lands the drop -
+// so the window is restored and ends up exactly at the drop point.
+static void TestMaximizedQuickDrop() {
+    Reset();
+    MaximizeTestWindow();
+    RECT maxR = Rect(g_wnd);
+    WINDOWPLACEMENT wp{ sizeof(wp) };
+    GetWindowPlacement(g_wnd, &wp);
+    LONG nw = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+    LONG nh = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+    POINT press{ maxR.left + 100, maxR.top + 100 };
+    LONG gx = MulDiv(press.x - maxR.left, nw, maxR.right - maxR.left);
+    LONG gy = MulDiv(press.y - maxR.top, nh, maxR.bottom - maxR.top);
+    WinMoveTestKeys(1, 1, 0, 0);
+    CHECK(WinMoveMouse(WM_LBUTTONDOWN, press) == 1);
+    POINT mv{ press.x - 300, press.y - 200 };
+    CHECK(WinMoveMouse(WM_MOUSEMOVE, mv) == 0);                  // stored, not applied yet
+    CHECK(WinMoveMouse(WM_LBUTTONUP, { mv.x + 30, mv.y + 20 }) == 1);  // release right behind it
+    WinMoveTestFlush();
+    RECT r = Rect(g_wnd);
+    CHECK(!IsZoomed(g_wnd));
+    CHECK(r.left == mv.x + 30 - gx && r.top == mv.y + 20 - gy);
+}
+
+// A maximized window dragged with the right button (swapped mouse buttons): the restore does
+// not depend on the button that started the drag.
+static void TestMaximizedRightButtonDrag() {
+    Reset();
+    MaximizeTestWindow();
+    RECT maxR = Rect(g_wnd);
+    WINDOWPLACEMENT wp{ sizeof(wp) };
+    GetWindowPlacement(g_wnd, &wp);
+    LONG nw = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+    LONG nh = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+    POINT press{ (maxR.left + maxR.right) / 2, (maxR.top + maxR.bottom) / 2 };
+    LONG gx = MulDiv(press.x - maxR.left, nw, maxR.right - maxR.left);
+    LONG gy = MulDiv(press.y - maxR.top, nh, maxR.bottom - maxR.top);
+    WinMoveTestKeys(1, 0, 1, 0);
+    CHECK(WinMoveMouse(WM_RBUTTONDOWN, press) == 1);
+    CHECK(WinMoveActive() && WinMoveStartVk() == VK_RBUTTON);
+    POINT mv{ press.x - 150, press.y + 40 };
+    CHECK(WinMoveMouse(WM_MOUSEMOVE, mv) == 0);
+    WinMoveTestFlush();
+    RECT r = Rect(g_wnd);
+    CHECK(!IsZoomed(g_wnd));
+    CHECK(r.right - r.left == nw && r.bottom - r.top == nh);
+    CHECK(mv.x - r.left == gx && mv.y - r.top == gy);
+    CHECK(WinMoveMouse(WM_RBUTTONUP, mv) == 1);
+    CHECK(!WinMoveActive());
+}
+
+// Esc during a maximized drag: the window was restored by the movement and stays where the
+// drag left it (no snap), and the release that follows is swallowed.
+static void TestMaximizedEsc() {
+    Reset();
+    MaximizeTestWindow();
+    RECT maxR = Rect(g_wnd);
+    WINDOWPLACEMENT wp{ sizeof(wp) };
+    GetWindowPlacement(g_wnd, &wp);
+    LONG nw = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+    LONG nh = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+    POINT press{ maxR.left + 100, maxR.top + 100 };
+    LONG gx = MulDiv(press.x - maxR.left, nw, maxR.right - maxR.left);
+    LONG gy = MulDiv(press.y - maxR.top, nh, maxR.bottom - maxR.top);
+    WinMoveTestKeys(1, 1, 0, 0);
+    CHECK(WinMoveMouse(WM_LBUTTONDOWN, press) == 1);
+    POINT mv{ press.x + 200, press.y + 150 };
+    CHECK(WinMoveMouse(WM_MOUSEMOVE, mv) == 0);
+    WinMoveTestFlush();
+    WinMoveCancel();
+    CHECK(!WinMoveActive());
+    CHECK(g_snapCancel == 1 && g_snapEnd == 1);
+    WinMoveTestFlush();
+    RECT r = Rect(g_wnd);
+    CHECK(!IsZoomed(g_wnd));                            // restored by the move; Esc does not re-maximize
+    CHECK(r.left == mv.x - gx && r.top == mv.y - gy);   // dropped where the drag left it
+    CHECK(WinMoveMouse(WM_LBUTTONUP, mv) == 1);         // the release after Esc is swallowed
+    CHECK(WinMoveMouse(WM_LBUTTONUP, mv) == 0);
+}
+
 int main() {
+    // The maximize tests show and maximize a real window. On the user's desktop that would
+    // flash a window over whatever is on screen (and maximizing takes the focus), so the
+    // tests run on a desktop of their own: nothing is visible there and the user's desktop
+    // is never touched.
+    wchar_t deskName[64];
+    swprintf_s(deskName, L"TesWinMoveTest-%lu", GetCurrentProcessId());
+    HDESK desk = CreateDesktopW(deskName, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (desk && !SetThreadDesktop(desk)) { CloseDesktop(desk); desk = nullptr; }
     MakeWindow();
     TestNoAlt();
     TestAltPressStarts();
@@ -350,7 +537,16 @@ int main() {
     TestPassThrough();
     TestSnapPostedAfterFinalPosition();
     TestPlainDropLands();
+    TestMaximizedDrag();
+    TestMaximizedClickStaysMaximized();
+    TestMaximizedClickSnapPosted();
+    TestMaximizedQuickDrop();
+    TestMaximizedRightButtonDrag();
+    TestMaximizedEsc();
+    // The normal drag still works after the maximized ones (Reset restored the window).
+    TestMoveTracks();
     if (g_wnd) DestroyWindow(g_wnd);
+    if (desk) CloseDesktop(desk);
     printf("winmove_test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
